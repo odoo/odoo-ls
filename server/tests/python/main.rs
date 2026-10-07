@@ -7,6 +7,7 @@ mod test_cached_property;
 mod test_completion_trigger_kind;
 mod test_delete_dir_while_open;
 mod test_follow_ref;
+mod test_instance_attributes;
 mod test_standalone_file_lifecycle;
 mod test_type_hints;
 mod test_unicode;
@@ -35,6 +36,7 @@ use crate::{
         test_feature_request_on_deleted_open_file_does_not_resurrect_a_phantom_entry,
     },
     test_follow_ref::test_follow_ref,
+    test_instance_attributes::{test_ext_symbols_on_non_class_targets, test_instance_attributes},
     test_standalone_file_lifecycle::{
         test_did_delete_on_never_opened_standalone_file_is_a_noop,
         test_hover_on_unopened_standalone_file_builds_lazily,
@@ -53,6 +55,8 @@ fn test_expressions() {
     build_once_run_isolated(odoo, config, &[
         &test_cached_and_lazy_property_are_properties,
         &test_follow_ref,
+        &test_instance_attributes,
+        &test_ext_symbols_on_non_class_targets,
         &test_function_return_type_hint,
         &test_with_statement_type_from_enter,
         &test_unpack,
