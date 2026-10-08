@@ -21,7 +21,7 @@ use crate::{
         test_sections, test_star_import_on_disk_dir_does_not_panic,
     },
     test_buildsteps::{
-        test_build_now_on_previous_step_is_noop, test_buildsteps_steps,
+        test_build_now_on_previous_step_is_noop, test_buildsteps_steps, test_invalidate_resets_methods,
         test_queue_is_noop_once_step_is_done, test_set_build_status_on_previous_step_to_done_is_noop,
     },
     test_cached_property::test_cached_and_lazy_property_are_properties,
@@ -97,6 +97,7 @@ fn test_buildsteps() {
         &test_set_build_status_on_previous_step_to_done_is_noop,
         &test_queue_is_noop_once_step_is_done,
         &test_buildsteps_steps,
+        &test_invalidate_resets_methods,
     ]);
 }
 
