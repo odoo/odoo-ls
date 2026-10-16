@@ -23,6 +23,7 @@ use crate::{
     test_buildsteps::{
         test_build_now_on_previous_step_is_noop,
         test_buildsteps_steps,
+        test_invalidate_reaches_files_of_an_arch_dependent,
         test_invalidate_resets_methods,
         test_invalidate_is_deferred_while_building,
         test_invalidate_file_being_built,
@@ -118,6 +119,7 @@ fn test_buildsteps() {
         &test_set_build_status_on_previous_step_to_done_is_noop,
         &test_queue_is_noop_once_step_is_done,
         &test_buildsteps_steps,
+        &test_invalidate_reaches_files_of_an_arch_dependent,
         &test_invalidate_resets_methods,
         &test_invalidate_is_deferred_while_building,
         &test_invalidate_file_being_built,

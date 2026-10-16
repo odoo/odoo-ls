@@ -131,8 +131,10 @@ impl BuildScheduler {
     /// away. Used alone for an unloaded `symbol`, that does not have to be reset, and whose dependents are
     /// removed with it.
     pub fn invalidate_dependents(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps) {
-        let mut vec_to_invalidate = VecDeque::from([symbol]);
-        while let Some(ref_to_inv) = vec_to_invalidate.pop_front() {
+        // the files of an ARCH dependent are left alone: only its own arch changed
+        let mut vec_to_invalidate = VecDeque::from([(symbol, true)]);
+        let mut arch_dependents_seen = HashSet::default();
+        while let Some((ref_to_inv, with_children)) = vec_to_invalidate.pop_front() {
             let in_workspace = session.st().in_workspace(ref_to_inv.into());
             // every level from `step` is not reached anymore: dependents have to rebuild the step that depends on it
             for level in (step as usize)..=(BuildSteps::VALIDATION as usize) {
@@ -150,6 +152,10 @@ impl BuildScheduler {
                 }
                 for (dep_step, sym) in build_queue {
                     Self::request_reset(session, sym, dep_step);
+                    // its symbols get new keys, so what was evaluated from them is stale too
+                    if dep_step == BuildSteps::ARCH && arch_dependents_seen.insert(sym) {
+                        vec_to_invalidate.push_back((sym, false));
+                    }
                 }
                 if level == BuildSteps::ARCH_EVAL as usize {
                     for (model, from_module) in session.st().iter_all_model_keys(session, ref_to_inv.into()) {
@@ -157,10 +163,12 @@ impl BuildScheduler {
                     }
                 }
             }
-            if let Ok(parent) = FileSystemSymbolParent::try_from(SymbolKey::from(ref_to_inv)) {
+            if with_children
+                && let Ok(parent) = FileSystemSymbolParent::try_from(SymbolKey::from(ref_to_inv))
+            {
                 let all_module_symbols = parent.children(session.st());
                 for sym in all_module_symbols.into_iter().filter_map(|s| s.as_source_file_key()) {
-                    vec_to_invalidate.push_back(sym);
+                    vec_to_invalidate.push_back((sym, true));
                 }
             }
         }
@@ -197,7 +205,7 @@ impl BuildScheduler {
 
     /// Reset `symbol` to `step` and queue it to be built again. Its sub functions are reset too, to be built
     /// again before its validation, and the ext symbols it injected if its ARCH_EVAL is reset, as it injects
-    /// them again.
+    /// them again, and its content if its ARCH is reset, as its arch is walked again.
     fn reset(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps) {
         let already_queued = session.st().build_status(symbol.into(), step) == BuildStatus::PENDING
             && Self::is_queued(session, symbol);
@@ -210,6 +218,9 @@ impl BuildScheduler {
             // cached members may be ext symbols of `symbol`
             MemberCache::clear(session);
             session.st_mut().remove_ext_symbols(symbol.into());
+        }
+        if step == BuildSteps::ARCH {
+            SymbolTable::unload_content(session, symbol.into());
         }
         session.st_mut().reset_build_status(symbol.into(), step, BuildStatus::PENDING);
         Self::queue(session, symbol);

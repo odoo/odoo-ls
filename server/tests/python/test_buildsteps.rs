@@ -422,3 +422,20 @@ pub fn test_invalidate_earlier_step_of_file_being_built(mut session: SessionInfo
     BuildScheduler::process_rebuilds(&mut session, false);
     assert_eq!(session.st().build_status(file_a.into(), BuildSteps::VALIDATION), BuildStatus::DONE);
 }
+
+/// Invalidating a package goes through the files of a subpackage that is also an ARCH dependent of a sibling.
+pub fn test_invalidate_reaches_files_of_an_arch_dependent(mut session: SessionInfo) {
+    let module_dir = env::current_dir()
+        .unwrap()
+        .join("tests/data/addons/module_arch_children")
+        .sanitize();
+    let init_path = Path::new(&module_dir).join("__init__.py").sanitize();
+    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &module_dir, &init_path);
+    BuildScheduler::process_rebuilds(&mut session, false);
+    let package_p = get_file(&session, &module_dir, "p").as_source_file_key().unwrap();
+    let user = get_file(&session, &module_dir, "user").unwrap_buildable_key();
+    assert_eq!(session.st().build_status(user, BuildSteps::VALIDATION), BuildStatus::DONE);
+    // p/q/b star-imports p/a, so a resets b before b is reached as a file of p/q, and x.py is still searched
+    BuildScheduler::invalidate(&mut session, package_p, BuildSteps::ARCH);
+    assert_ne!(session.st().build_status(user, BuildSteps::VALIDATION), BuildStatus::DONE);
+}
