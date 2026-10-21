@@ -51,13 +51,11 @@ impl CsvValidator {
         let csv_module = session.st().find_module(csv_symbol);
         let mut rdr = csv::ReaderBuilder::new().from_reader(data.as_bytes());
         let Some(model) = session.sync_odoo.models.get(model_name).cloned() else {
-            let mut max_range = 1;
-            if let Ok(headers) = rdr.headers() {
-                max_range = headers.len();
-            }
+            // End of first line, or end of file as fallback
+            let first_line_end = data.find(['\n', '\r']).unwrap_or(data.len());
             if let Some(diagnostic) = create_diagnostic(session, DiagnosticCode::OLS05056, &[model_name]) {
                 diagnostics.push(Diagnostic {
-                    range: Range { start: Position::new(0, 0), end: Position::new(max_range as u32, 0) },
+                    range: Range { start: Position::new(0, 0), end: Position::new(first_line_end as u32, 0) },
                     ..diagnostic.clone()
                 });
             }
