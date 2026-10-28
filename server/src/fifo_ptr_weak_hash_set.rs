@@ -1,4 +1,6 @@
-use std::{collections::{HashSet, VecDeque}, hash::Hash};
+use std::{collections::VecDeque, hash::Hash};
+
+use crate::utils::HashSet;
 
 use crate::core::symbols::symbol_keys::KeyValidator;
 
