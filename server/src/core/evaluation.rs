@@ -1039,9 +1039,12 @@ impl Evaluation {
                         }
                         context.insert(ContextKey::BaseCall, ContextValue::SYMBOL(call_parent));
                         context.insert(ContextKey::BaseIsSelf, ContextValue::BOOLEAN(base_is_self));
-                        context.insert(ContextKey::Parameters, ContextValue::ARGUMENTS(expr.arguments.clone()));
+                        let eval_symbols = session.st().evaluation_symbols(f);
+                        if eval_symbols.iter().any(|e| e.get_symbol_hook.is_some()) {
+                            context.insert(ContextKey::Parameters, ContextValue::ARGUMENTS(expr.arguments.clone()));
+                        }
                         context.insert(ContextKey::IsInValidation, ContextValue::BOOLEAN(is_in_validation));
-                        for eval in session.st().evaluation_symbols(f) {
+                        for eval in eval_symbols {
                             let eval_ptr = eval.get_symbol_weak_transformed(session, Some(context), &mut diagnostics, Some(session.st().get_file(parent).unwrap().into()));
                             evals.push(Evaluation{
                                 symbol: EvaluationSymbol {

@@ -1397,10 +1397,9 @@ impl SymbolTable {
 
     fn next_refs_of_evaluations(session: &mut SessionInfo, evaluations: Vec<EvaluationSymbol>, context: Option<&Context>, symbol_context: &Context) -> Vec<EvaluationSymbolPtr> {
         let mut res = Vec::new();
-        let ctx = if let Some(context) = context {
-            &Context::merge(symbol_context, context)
-        } else {
-            symbol_context
+        let ctx = match context {
+            Some(context) if evaluations.iter().any(|e| e.get_symbol_hook.is_some()) => &Context::merge(symbol_context, context),
+            _ => symbol_context,
         };
         for eval in evaluations.iter() {
             let mut sym = eval.get_symbol(session, Some(ctx), &mut vec![], None);
