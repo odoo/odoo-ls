@@ -205,6 +205,13 @@ impl ConfigEntry {
             .map(|m| m.iter().map(|(k, v)| (*k, *v.value())).collect())
             .unwrap_or_default()
     }
+    pub fn diagnostic_setting(&self, code: DiagnosticCode) -> Option<DiagnosticSetting> {
+        self.values
+            .get(&ConfigKey::DiagnosticSettings)
+            .and_then(ConfigValue::as_diag_settings)
+            .and_then(|m| m.get(&code))
+            .map(|v| *v.value())
+    }
     pub fn diagnostic_filters(&self) -> Vec<DiagnosticFilter> {
         self.values
             .get(&ConfigKey::DiagnosticFilters)

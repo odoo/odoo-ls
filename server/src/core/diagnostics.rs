@@ -167,8 +167,8 @@ pub fn get_severity(
     code: DiagnosticCode,
     session: &SessionInfo,
 ) -> Option<DiagnosticSeverity> {
-    let setting = session.sync_odoo.config.diagnostic_settings().get(&code).cloned()
-        .unwrap_or(DIAGNOSTIC_INFOS[&code].default_setting);
+    let setting = session.sync_odoo.config.diagnostic_setting(code)
+        .unwrap_or_else(|| DIAGNOSTIC_INFOS[&code].default_setting);
     match setting {
         DiagnosticSetting::Error => Some(DiagnosticSeverity::ERROR),
         DiagnosticSetting::Warning => Some(DiagnosticSeverity::WARNING),

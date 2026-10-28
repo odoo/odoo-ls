@@ -13,6 +13,7 @@ use odoo_ls_server::core::config::render::ProfileView;
 use odoo_ls_server::core::config::{
     ConfigEntry, ConfigKey, ConfigView, config_json_schema, get_configuration, needs_restart,
 };
+use odoo_ls_server::core::diagnostics::{DiagnosticCode, DiagnosticSetting};
 use odoo_ls_server::core::odoo::SyncOdoo;
 use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::{HashMap, HashSet, PathSanitizer};
@@ -2398,6 +2399,9 @@ diagnostic_settings = { "OLS03001" = "Disabled", "OLS02001" = "Warning" }
     let ols02001 = diagnostic_settings.iter().find(|(code, _)| code.to_string() == "OLS02001");
     assert!(ols02001.is_some());
     assert_eq!(format!("{:?}", ols02001.unwrap().1), "Warning");
+
+    assert_eq!(config.diagnostic_setting(DiagnosticCode::OLS03001), Some(DiagnosticSetting::Disabled));
+    assert_eq!(config.diagnostic_setting(DiagnosticCode::OLS01000), None);
 }
 
 /// An unknown code or an invalid level rejects only that entry; the rejected
