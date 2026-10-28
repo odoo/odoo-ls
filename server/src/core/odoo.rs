@@ -31,6 +31,7 @@ use crate::threads::{send_notification_via, SessionInfo, ThreadMessage, TsServer
 use crate::features::semantic_tokens::SemanticTokensFeature;
 use crate::weak_collections::{WeakMap, WeakSet};
 use crate::utils::{HashMap, is_dir_cs, is_file_cs, range_to_text_range};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -87,6 +88,7 @@ pub struct TypeshedWeakReferences {
     ellipsis: Wk<SymbolKey>,
     bytes: Wk<SymbolKey>,
     object: Wk<SymbolKey>,
+    builtins: Cell<Wk<SymbolKey>>,
 }
 
 impl Default for TypeshedWeakReferences {
@@ -111,6 +113,7 @@ impl TypeshedWeakReferences {
             ellipsis: Wk::null(),
             bytes: Wk::null(),
             object: Wk::null(),
+            builtins: Cell::new(Wk::null()),
         }
     }
 }
@@ -1288,6 +1291,15 @@ impl SyncOdoo {
             .filter(|&module_key| filter(&session.st()[module_key]))
             .map(|module_key| (module_key, ModuleSymbol::is_in_deps(session.st(), current_module, &session.st()[module_key].dir_name)))
             .collect()
+    }
+
+    pub fn get_builtins(&self) -> SymbolKey {
+        if let Some(key) = self.typeshed_weak_cache.builtins.get().upgrade(&self.symbol_table) {
+            return key;
+        }
+        let key = self.get_symbol("", (&["builtins"], &[]), u32::MAX)[0];
+        self.typeshed_weak_cache.builtins.set(key.into());
+        key
     }
 
     pub fn get_ts_dict(&mut self) -> Wk<SymbolKey> {

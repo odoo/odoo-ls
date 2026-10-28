@@ -1871,8 +1871,7 @@ impl SymbolTable {
             // A function can reference another name from the full outer scope so no position is needed
             Self::infer_name(odoo, parent, name, None)
         } else if symbol_table.name(on_symbol) != "builtins" || on_symbol_type != SymType::FILE {
-            let builtins = odoo.get_symbol("", (&["builtins"], &[]), u32::MAX)[0];
-            Self::infer_name(odoo, builtins, name, None)
+            Self::infer_name(odoo, odoo.get_builtins(), name, None)
         } else {
             ContentSymbols::default()
         }
