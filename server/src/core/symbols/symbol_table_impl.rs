@@ -1027,7 +1027,7 @@ impl SymbolTable {
         match index {
                 SectionIndex::NONE => { return res; },
                 SectionIndex::INDEX(index) => {
-                if acc.contains(index){
+                if !acc.insert(*index) {
                     res.always_defined = true;
                     return res;
                 }
@@ -1041,7 +1041,6 @@ impl SymbolTable {
                         }
                     }
                 }
-                acc.insert(*index);
                 if !res.symbols.is_empty() {
                     res.always_defined = true;
                     return res;
@@ -2126,8 +2125,7 @@ impl SymbolTable {
         let mut visited_symbols: HashSet<SymbolKey> = HashSet::default();
         let extend_result = |syms: Vec<SymbolKey>, result: &mut Vec<SymbolKey>, visited_symbols: &mut HashSet<SymbolKey>| {
             syms.iter().for_each(|&sym|{
-                if !visited_symbols.contains(&sym){
-                    visited_symbols.insert(sym);
+                if visited_symbols.insert(sym){
                     result.push(sym);
                 }
             });
