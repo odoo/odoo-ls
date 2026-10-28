@@ -1468,35 +1468,35 @@ impl SymbolTable {
             instance: Option<bool>,
             context: Context,
         }
-        let default_result = match filter_on_tree.as_ref() {
+        let default_result = || match filter_on_tree.as_ref() {
             Some(_) => vec![],
             None => vec![evaluation.clone()],
         };
-        let stop_on_tree_syms = filter_on_tree.map(|tree| session.sync_odoo.get_symbol("", tree, u32::MAX));
-        if matches!(stop_on_tree_syms.as_ref(), Some(syms) if syms.is_empty()) {
-            // can't find the tree symbol, stop here
-            return default_result;
-        }
         let EvaluationSymbolPtr::WEAK(w) = evaluation else {
             // Non-weak evaluations are final
-            return default_result
+            return default_result()
         };
         let Some(symbol_key) = w.weak.upgrade(session.st()) else {
-            return default_result;
+            return default_result();
         };
         if stop_on_value
             && let Some(evals) = session.st().evaluations(symbol_key) {
                 for eval in evals.iter() {
                     if eval.value.is_some() {
-                        return default_result;
+                        return default_result();
                     }
                 }
             }
+        let stop_on_tree_syms = filter_on_tree.map(|tree| session.sync_odoo.get_symbol("", tree, u32::MAX));
+        if matches!(stop_on_tree_syms.as_ref(), Some(syms) if syms.is_empty()) {
+            // can't find the tree symbol, stop here
+            return default_result();
+        }
         let can_eval_external = !session.st().is_external(symbol_key);
         //return a list of all possible evaluation: a weak ptr to the final symbol, and a bool indicating if this is an instance or not
-        let mut work_queue: VecDeque<_> = Self::next_refs(session, symbol_key, context, &w.context, stop_on_type).into_iter().collect();
+        let mut work_queue = VecDeque::from(Self::next_refs(session, symbol_key, context, &w.context, stop_on_type));
         if work_queue.is_empty() {
-            return default_result;
+            return default_result();
         }
         if w.instance.is_some_and(|v| v) {
             //if the previous evaluation was set to True, we want to keep it
