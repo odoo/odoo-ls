@@ -2013,12 +2013,8 @@ impl SymbolTable {
     }
 
     pub fn is_specific_field_class(session: &SessionInfo, target: SymbolKey, field_names: &[&str]) -> bool {
-        let tree = session.sync_odoo.get_main_entry_tree(target).flatten();
-        let Some(tree_last) = tree.last() else {
-            return false;
-        };
         Self::is_field_class(session, target)
-            && field_names.iter().any(|&name| { tree_last == name })
+            && field_names.contains(&session.st().name(target).as_str())
     }
 
     pub fn is_specific_field(session: &mut SessionInfo, target: SymbolKey, field_names: &[&str]) -> bool {
