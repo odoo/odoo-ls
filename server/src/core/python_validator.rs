@@ -632,8 +632,8 @@ impl PythonValidator {
         let Some(model) = session.model_mgr().get_model_key(&model_name) else {
             return;
         };
-        let inherited_model_names = session.st()[class]._model.as_ref().unwrap().inherit.clone();
-        if !inherited_model_names.contains(&model_name)
+        let is_inherited = session.st()[class]._model.as_ref().unwrap().inherit.contains(&model_name);
+        if !is_inherited
             // Defining it here because it is an expensive call
             && let conflicting_symbols = session.model_mgr()[model]
                 .get_main_symbols(session, maybe_from_module)

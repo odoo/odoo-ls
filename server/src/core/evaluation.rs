@@ -12,7 +12,7 @@ use crate::core::symbols::FunctionSymbol;
 use crate::features::features_utils::SpecialArg;
 use crate::features::references::ReferenceTarget;
 use crate::threads::SessionInfo;
-use crate::{constants::*, Sy};
+use crate::{constants::*, oyarn};
 use itertools::FoldWhile::{Continue, Done};
 use itertools::Itertools;
 use lsp_types::Location;
@@ -446,10 +446,10 @@ impl Evaluation {
             range: None
         }
     }
-    pub fn new_unbound(name: String) -> Self {
+    pub fn new_unbound(name: &str) -> Self {
         Self {
             symbol: EvaluationSymbol {
-                sym: EvaluationSymbolPtr::UNBOUND(Sy!(name)),
+                sym: EvaluationSymbolPtr::UNBOUND(oyarn!("{}", name)),
                 get_symbol_hook: None,
             },
             value: None,
@@ -1134,25 +1134,25 @@ impl Evaluation {
             ExprOrIdent::Expr(Expr::Name(_)) | ExprOrIdent::Expr(Expr::Named(_)) | ExprOrIdent::Ident(_) | ExprOrIdent::Parameter(_) => {
                 let (inferred_syms, name) = match ast {
                     ExprOrIdent::Expr(Expr::Name(expr))  =>  {
-                        let name = expr.id.to_string();
-                        (SymbolTable::infer_name(odoo, parent, &name, Some(max_infer.to_u32())), name)
+                        let name = expr.id.as_str();
+                        (SymbolTable::infer_name(odoo, parent, name, Some(max_infer.to_u32())), name)
                     },
                     ExprOrIdent::Expr(Expr::Named(expr))  => {
                         match *expr.target {
                             Expr::Name(ref expr) => {
-                                let name = expr.id.to_string();
-                                (SymbolTable::infer_name(odoo, parent, &name, Some(expr.range.end().to_u32())), name)
+                                let name = expr.id.as_str();
+                                (SymbolTable::infer_name(odoo, parent, name, Some(expr.range.end().to_u32())), name)
                             },
                             _ => return AnalyzeAstResult::from_only_diagnostics(diagnostics)
                         }
                     },
                     ExprOrIdent::Ident(expr) => {
-                        let name = expr.id.to_string();
-                        (SymbolTable::infer_name(odoo, parent, &name, Some( max_infer.to_u32())), name)
+                        let name = expr.id.as_str();
+                        (SymbolTable::infer_name(odoo, parent, name, Some( max_infer.to_u32())), name)
                     },
                     ExprOrIdent::Parameter(expr) => {
-                        let name = expr.name.id.to_string();
-                        (SymbolTable::infer_name(odoo, parent, &name, Some( max_infer.to_u32())), name)
+                        let name = expr.name.id.as_str();
+                        (SymbolTable::infer_name(odoo, parent, name, Some( max_infer.to_u32())), name)
                     }
                     _ => {
                         unreachable!();
@@ -1675,7 +1675,7 @@ impl Evaluation {
         for arg in expr_call.arguments.keywords.iter() {
             if let Some(arg_identifier) = &arg.arg { //if None, arg is a dictionary of keywords, like in self.func(a, b, **any_kwargs)
                 // First, check if the keyword matches a positional-only parameter
-                if pos_only_args.contains(&arg_identifier.id.to_string()) {
+                if pos_only_args.contains(arg_identifier.id.as_str()) {
                     found_pos_arg_with_kw += 1; // We do not want to double report 1011 with 1007
                     diagnostics.extend(create_diag(session, DiagnosticCode::OLS01011, &[&function_name, &arg_identifier.id], expr_call.range()));
                     continue;

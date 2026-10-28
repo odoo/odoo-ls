@@ -1421,7 +1421,12 @@ impl SyncOdoo {
         let Some(cache) = self.import_cache.as_mut().map(|c| &mut c.is_file_cs) else {
             return is_file_cs(path);
         };
-        *cache.entry(path.to_string()).or_insert_with(|| is_file_cs(path))
+        if let Some(&cached) = cache.get(path) {
+            return cached;
+        }
+        let result = is_file_cs(path);
+        cache.insert(path.to_string(), result);
+        result
     }
 
     /// Cached version of `is_dir_cs` that uses the import cache if available.
@@ -1430,7 +1435,12 @@ impl SyncOdoo {
         let Some(cache) = self.import_cache.as_mut().map(|c| &mut c.is_dir_cs) else {
             return is_dir_cs(path);
         };
-        *cache.entry(path.to_string()).or_insert_with(|| is_dir_cs(path))
+        if let Some(&cached) = cache.get(path) {
+            return cached;
+        }
+        let result = is_dir_cs(path);
+        cache.insert(path.to_string(), result);
+        result
     }
 
     /// Take the prepared payload (Python AST or XML/CSV data file) for
@@ -2018,7 +2028,7 @@ impl Odoo {
         let mut to_delete = vec![];
         let mut to_change = vec![];
         for event in params.changes {
-            if event.uri.to_string().contains(".git") {
+            if event.uri.as_str().contains(".git") {
                 continue;
             }
             match event.typ {

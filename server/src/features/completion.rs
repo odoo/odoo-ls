@@ -1230,7 +1230,7 @@ fn build_completion_item_from_symbols(session: &mut SessionInfo, symbols: Vec<Sy
             detail: None,
             description: label_details_description,
         }),
-        detail: Some(type_details.iter().map(|detail| detail.to_string()).join(" | ").to_string()),
+        detail: Some(type_details.iter().map(|detail| detail.to_string()).join(" | ")),
         kind: Some(get_completion_item_kind(&symbols[0].typ())),
         sort_text: Some(get_sort_text_for_symbol(session.st(), symbols[0])),
         documentation: Some(
@@ -1269,10 +1269,10 @@ fn get_sort_text_for_symbol(symbol_table: &SymbolTable, sym: SymbolKey/*, cl: Op
     let name = symbol_table.repr(sym);
     let mut text = "}".repeat(base_dist as usize)/* + cl_name.as_str()*/ + &name;
     if name.starts_with("_") {
-        text = "~".to_string() + text.as_str();
+        text.insert(0, '~');
     }
     if name.starts_with("__") {
-        text = "~".to_string() + text.as_str();
+        text.insert(0, '~');
     }
     text
 }

@@ -68,7 +68,7 @@ impl DocumentSymbolFeature {
     }
 
     fn visit_function(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_function_def: &StmtFunctionDef) {
-        if stmt_function_def.name.to_string().is_empty() {
+        if stmt_function_def.name.is_empty() {
             return;
         }
         let mut children_symbols: Vec<DocumentSymbol> = vec![];
@@ -96,7 +96,7 @@ impl DocumentSymbolFeature {
     }
 
     fn visit_class(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_class_def: &StmtClassDef) {
-        if stmt_class_def.name.to_string().is_empty() {
+        if stmt_class_def.name.is_empty() {
             return;
         }
         let mut children_symbols: Vec<DocumentSymbol> = vec![];
