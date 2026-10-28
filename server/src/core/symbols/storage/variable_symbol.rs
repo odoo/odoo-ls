@@ -67,10 +67,9 @@ impl VariableSymbol {
 
     /// If this variable has been evaluated to a relational field, return the main symbol of the comodel
     pub fn get_relational_model(target: VariableKey, session: &mut SessionInfo, from_module: Option<ModuleKey>) -> Vec<ModelSymbolKey> {
-        let variable_symbol = &session.st()[target]; // former method taking self
-        let evaluations = variable_symbol.evaluations.clone();
-        for eval in evaluations.iter() {
-            let symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
+        let eval_symbols = session.st().evaluation_symbols(target);
+        for eval_symbol in eval_symbols.iter() {
+            let symbol = eval_symbol.get_symbol(session, None, &mut vec![], None);
             let parent: SymbolKey = session.st()[target].parent().into();
             // To be able to follow related fields, we need to have the base_attr set in order to find the __get__ hook in next_refs
             // we update the context here for the case where we are coming from a decorator for example.

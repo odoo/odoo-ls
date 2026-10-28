@@ -175,12 +175,11 @@ impl PythonOdooBuilder {
         );
         for (field_name, symbols) in all_fields.iter() {
             for symbol in symbols.iter() {
-                let Some(evals) = session.st().evaluations(*symbol) else { continue };
-                for eval in evals.clone() {
+                for eval_symbol in session.st().evaluation_symbols(*symbol) {
                     let scope = session.st().get_file(self.symbol.into()).map(SymbolKey::from);
-                    let symbol_weak = eval.symbol.get_symbol_as_weak(session, None, diagnostics, scope);
+                    let symbol_weak = eval_symbol.get_symbol_as_weak(session, None, diagnostics, scope);
                     let Some(eval_symbol) = symbol_weak.weak.upgrade(session.st()) else { continue };
-                    if session.st().name(eval_symbol) != &Sy!("Many2one") { continue; }
+                    if session.st().name(eval_symbol).as_str() != "Many2one" { continue; }
                     let context = &symbol_weak.context;
                     let Some(delegate) = context.get(ContextKey::Delegate) else { continue };
                     if delegate.as_bool() && let Some(comodel) = context.get(ContextKey::ComodelName) {
@@ -382,11 +381,8 @@ impl PythonOdooBuilder {
 
     fn process_fields(&self, session: &mut SessionInfo, symbol: ClassKey) {
         for field in session.st().all_symbols(symbol.into()) {
-            let Some(evals) = session.st().evaluations(field) else {
-                continue;
-            };
-            for eval in evals.clone() {
-                let eval_sym_ptr = eval.symbol.get_symbol(session, None,  &mut vec![], None);
+            for eval_symbol in session.st().evaluation_symbols(field) {
+                let eval_sym_ptr = eval_symbol.get_symbol(session, None,  &mut vec![], None);
                 let eval_ptrs = SymbolTable::follow_ref(&eval_sym_ptr, session, None, true, false, None, None);
                 for eval_ptr in eval_ptrs.iter() {
                     let eval_weak = match &eval_ptr {

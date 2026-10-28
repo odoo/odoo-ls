@@ -1301,7 +1301,7 @@ impl PythonArchEvalHooks {
         contexts_to_add.extend(
             context_arguments.into_iter()
             .filter_map(|(arg_name_str, only_str, arg_name_key, arg_range_key)|
-                PythonArchEvalHooks::find_special_arguments(&parameters, arg_name_str)
+                PythonArchEvalHooks::find_special_arguments(parameters, arg_name_str)
                 .map(|(field_name_expr, arg_range)| (arg_name_key, (field_name_expr, arg_range, only_str, arg_range_key)))
             )
         );

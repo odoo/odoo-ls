@@ -506,11 +506,11 @@ impl PythonArchEval {
                         v_mut.evaluations = if assign.index.is_none() { eval } else { vec![] };
                         self.diagnostics.extend(diags);
                         let var_name = v_mut.name.clone();
-                        let evaluations = v_mut.evaluations.clone();
+                        let evaluations = session.st().evaluation_symbols(variable_key);
                         let mut dep_to_add = vec![];
                         let mut to_remove = vec![];
                         for (ix, evaluation) in evaluations.iter().enumerate() {
-                            if let Some(sym) = evaluation.symbol.get_symbol_as_weak(session, None, &mut self.diagnostics, None).weak.upgrade(session.st()) {
+                            if let Some(sym) = evaluation.get_symbol_as_weak(session, None, &mut self.diagnostics, None).weak.upgrade(session.st()) {
                                 if sym == variable_key {
                                     // TODO: investigate deps, and fix cyclic evals
                                     let file_path = session.st().get_file(parent.into()).map(|file| session.st().path(file));

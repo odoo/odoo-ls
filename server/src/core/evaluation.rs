@@ -6,7 +6,7 @@ use crate::core::evaluation_utils::DeepFieldEvalWalker;
 use crate::core::odoo::SyncOdoo;
 use crate::core::python_odoo_builder::ACCESS_OPERATOR_OPTIONS;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
-use crate::core::symbols::symbol_keys::{FunctionKey, KeyValidator, ModelSymbolKey, ModuleKey, SourceFileKey, SymbolKey, Wk};
+use crate::core::symbols::symbol_keys::{FunctionKey, KeyValidator, ModelSymbolKey, ModuleKey, SourceFileKey, SymbolKey, VariableKey, Wk};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::FunctionSymbol;
 use crate::features::features_utils::SpecialArg;
@@ -24,7 +24,7 @@ use std::cmp::{max, min};
 use crate::utils::{HashMap, HashSet};
 
 use super::file_mgr::FileMgr;
-use super::symbols::function_symbol::{Argument, ArgumentType};
+use super::symbols::function_symbol::ArgumentType;
 use super::symbols::symbol_mgr::SectionIndex;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1041,9 +1041,8 @@ impl Evaluation {
                         context.insert(ContextKey::BaseIsSelf, ContextValue::BOOLEAN(base_is_self));
                         context.insert(ContextKey::Parameters, ContextValue::ARGUMENTS(expr.arguments.clone()));
                         context.insert(ContextKey::IsInValidation, ContextValue::BOOLEAN(is_in_validation));
-                        let evaluations = &session.st()[f].evaluations;
-                        for eval in evaluations.clone() {
-                            let eval_ptr = eval.symbol.get_symbol_weak_transformed(session, Some(context), &mut diagnostics, Some(session.st().get_file(parent).unwrap().into()));
+                        for eval in session.st().evaluation_symbols(f) {
+                            let eval_ptr = eval.get_symbol_weak_transformed(session, Some(context), &mut diagnostics, Some(session.st().get_file(parent).unwrap().into()));
                             evals.push(Evaluation{
                                 symbol: EvaluationSymbol {
                                     sym: eval_ptr,
@@ -1251,18 +1250,15 @@ impl Evaluation {
                         if let SymbolKey::Function(f) = get_item {
                             SyncOdoo::ensure_func_evaluations(session, f);
                         }
-                        let Some(evaluations) = session.st().evaluations(get_item) else {
-                            continue;
-                        };
-                        for get_item_eval in evaluations.clone() {
-                            if let Some(hook) = get_item_eval.symbol.get_symbol_hook.as_ref() {
+                        for get_item_eval in session.st().evaluation_symbols(get_item) {
+                            if let Some(hook) = get_item_eval.get_symbol_hook.as_ref() {
                                 if let Some(value) = &value {
                                     context.insert(ContextKey::Args, ContextValue::STRING(value.clone()));
                                 }
                                 let old_range = context.remove(ContextKey::Range);
                                 context.insert(ContextKey::Range, ContextValue::RANGE(sub.slice.range()));
                                 context.insert(ContextKey::IsInValidation, ContextValue::BOOLEAN(is_in_validation));
-                                let hook_result = (hook.callable)(session, &get_item_eval.symbol, Some(context), &mut diagnostics, Some(parent));
+                                let hook_result = (hook.callable)(session, &get_item_eval, Some(context), &mut diagnostics, Some(parent));
                                 if let Some(hook_result) = hook_result {
                                     match hook_result {
                                         EvaluationSymbolPtr::WEAK(ref weak) => {
@@ -1279,7 +1275,7 @@ impl Evaluation {
                                 context.remove(ContextKey::IsInValidation);
                                 context.insert(ContextKey::Range, old_range.unwrap());
                             }
-                            if let EvaluationSymbolPtr::SELF(_) = get_item_eval.symbol.get_symbol_ptr() {
+                            if let EvaluationSymbolPtr::SELF(_) = get_item_eval.get_symbol_ptr() {
                                 // Evaluate to the base itself
                                 // For example for models, since you get the same type of recordset when subscripted
                                 evals.push(Evaluation{
@@ -1352,8 +1348,8 @@ impl Evaluation {
                         let (operator_functions, diags) = SymbolTable::get_member_symbol(session, base_sym, method, module, MemberFlag::PreventComodel | MemberFlag::OnlyMethods);
                         diagnostics.extend(diags);
                         for operator_function in operator_functions.into_iter() {
-                            for eval in session.st().evaluations(operator_function).unwrap_or(&vec![]).clone() {
-                                let eval_ptr = eval.symbol.get_symbol_weak_transformed(session, Some(context), &mut diagnostics, Some(session.st().get_file(parent).unwrap().into()));
+                            for eval in session.st().evaluation_symbols(operator_function) {
+                                let eval_ptr = eval.get_symbol_weak_transformed(session, Some(context), &mut diagnostics, Some(session.st().get_file(parent).unwrap().into()));
                                 evals.push(Evaluation {
                                     symbol: EvaluationSymbol {
                                         sym: eval_ptr,
@@ -1625,7 +1621,7 @@ impl Evaluation {
                     vararg_index = index as i32;
                 },
                 ArgumentType::KWORD_ONLY => {
-                    kword_only_args.push(arg.clone());
+                    kword_only_args.push((arg.symbol, arg.default_value.is_some()));
                 },
                 ArgumentType::KWARG => {
                     kwarg_index = index as i32;
@@ -1666,7 +1662,8 @@ impl Evaluation {
             }
             if function_arg.unwrap().arg_type != ArgumentType::VARARG {
                 //positional or arg
-                diagnostics.extend(Evaluation::validate_func_arg(session, function_key, &function_arg.unwrap().clone(), arg, model, from_module));
+                let function_arg_symbol = function_arg.unwrap().symbol;
+                diagnostics.extend(Evaluation::validate_func_arg(session, function_key, function_arg_symbol, arg, model, from_module));
             }
             arg_index += 1;
         }
@@ -1682,19 +1679,18 @@ impl Evaluation {
                     continue;
                 }
                 let mut found_one = false;
-                let function = &session.st()[function_key];
-                for func_arg in function.args.iter().skip(to_skip as usize).cloned() {
-                    let func_arg_name  = session.st().name(func_arg.symbol.upgrade(session.st()).unwrap()).to_string();
-                    if func_arg_name == arg_identifier.id {
-                        diagnostics.extend(Evaluation::validate_func_arg(session, function_key, &func_arg, &arg.value, model, from_module));
-                        if func_arg.arg_type == ArgumentType::ARG {
-                            found_pos_arg_with_kw += 1;
-                        } else if func_arg.arg_type == ArgumentType::KWORD_ONLY {
-                            kword_only_args.retain(|x| x.symbol != func_arg.symbol);
-                        }
-                        found_one = true;
-                        break;
+                let st = session.st();
+                let matching_arg = st[function_key].args.iter().skip(to_skip as usize)
+                    .find(|func_arg| st.name(func_arg.symbol.upgrade(st).unwrap()).as_str() == arg_identifier.id.as_str())
+                    .map(|func_arg| (func_arg.symbol, func_arg.arg_type));
+                if let Some((func_arg_symbol, func_arg_type)) = matching_arg {
+                    diagnostics.extend(Evaluation::validate_func_arg(session, function_key, func_arg_symbol, &arg.value, model, from_module));
+                    if func_arg_type == ArgumentType::ARG {
+                        found_pos_arg_with_kw += 1;
+                    } else if func_arg_type == ArgumentType::KWORD_ONLY {
+                        kword_only_args.retain(|(symbol, _)| *symbol != func_arg_symbol);
                     }
+                    found_one = true;
                 }
                 if !found_one && kwarg_index == i32::MAX {
                     diagnostics.extend(create_diag(session, DiagnosticCode::OLS01008, &[&function_name, &arg_identifier.id], expr_call.range()));
@@ -1710,9 +1706,9 @@ impl Evaluation {
             return diagnostics;
         }
         let mut kword_only_arg_missing = vec![]; // missing kword_only args without default value
-        for kword_only_arg in kword_only_args.iter() {
-            if kword_only_arg.default_value.is_none() {
-                let name = session.st().name(kword_only_arg.symbol.upgrade(session.st()).unwrap()).clone();
+        for (kword_only_arg_symbol, has_default) in kword_only_args.iter() {
+            if !has_default {
+                let name = session.st().name(kword_only_arg_symbol.upgrade(session.st()).unwrap()).clone();
                 kword_only_arg_missing.push(name);
             }
         }
@@ -1926,9 +1922,9 @@ impl Evaluation {
           }
     }
 
-    /// Diagnostics of the argument `arg` given to `function_arg` of `function_key`, when called on `model`.
-    fn validate_func_arg(session: &mut SessionInfo<'_>, function_key: FunctionKey, function_arg: &Argument, arg: &Expr, model: Option<ModelSymbolKey>, from_module: Option<ModuleKey>) -> Vec<Diag> {
-        let param = function_arg.symbol.upgrade(session.st());
+    /// Diagnostics of the argument `arg` given to the parameter `function_arg_symbol` of `function_key`, when called on `model`.
+    fn validate_func_arg(session: &mut SessionInfo<'_>, function_key: FunctionKey, function_arg_symbol: Wk<VariableKey>, arg: &Expr, model: Option<ModelSymbolKey>, from_module: Option<ModuleKey>) -> Vec<Diag> {
+        let param = function_arg_symbol.upgrade(session.st());
         match SpecialArg::classify_call_argument(session, function_key.into(), param, None) {
             Some(SpecialArg::Domain) => Evaluation::validate_domain(session, model, from_module, arg),
             // Field class parameters and xml_ids are not validated here
@@ -2051,7 +2047,7 @@ impl EvaluationSymbol {
         if let Some(hook) = self.get_symbol_hook.as_ref() {
             custom_eval = (hook.callable)(session, self, context, diagnostics, file_symbol);
         }
-        custom_eval.as_ref().unwrap_or(&self.sym).clone()
+        custom_eval.unwrap_or_else(|| self.sym.clone())
     }
 
     //Return the symbol ptr, if you need to know its type (domain, None, ...). If you need the symbol behind the pointer, use get_symbol however
