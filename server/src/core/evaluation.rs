@@ -1726,10 +1726,10 @@ impl Evaluation {
         //iter through diagnostics and check that each evaluation has the same amount of diagnostics with code OLS01007 or OLS01008 or OLS01010
         let all_same_issues = diagnostics.iter().fold_while(None, |acc, diags| {
             let new_count = diags.iter().filter(|d|
-                d.code() == DiagnosticCode::OLS01007.to_string() ||
-                d.code() == DiagnosticCode::OLS01008.to_string() ||
-                d.code() == DiagnosticCode::OLS01010.to_string() ||
-                d.code() == DiagnosticCode::OLS01011.to_string()
+                d.code() == DiagnosticCode::OLS01007.as_str() ||
+                d.code() == DiagnosticCode::OLS01008.as_str() ||
+                d.code() == DiagnosticCode::OLS01010.as_str() ||
+                d.code() == DiagnosticCode::OLS01011.as_str()
             ).count() as i32;
             match acc {
                 None => Continue(Some(new_count)),
@@ -1748,9 +1748,9 @@ impl Evaluation {
             },
             Some(_count) => {
                 filtered_diagnostics.extend(diagnostics[0].iter().filter(|d|
-                    d.code() == DiagnosticCode::OLS01007.to_string() ||
-                    d.code() == DiagnosticCode::OLS01008.to_string() ||
-                    d.code() == DiagnosticCode::OLS01010.to_string()
+                    d.code() == DiagnosticCode::OLS01007.as_str() ||
+                    d.code() == DiagnosticCode::OLS01008.as_str() ||
+                    d.code() == DiagnosticCode::OLS01010.as_str()
                 ).cloned().collect::<Vec<Diag>>());
             },
             None => {}
@@ -1758,9 +1758,9 @@ impl Evaluation {
         // // we add the rest of the diagnostics as is
         for eval_diag in diagnostics {
             filtered_diagnostics.extend(eval_diag.into_iter().filter(|d| {
-                d.code() != DiagnosticCode::OLS01007.to_string() &&
-                d.code() != DiagnosticCode::OLS01008.to_string() &&
-                d.code() != DiagnosticCode::OLS01010.to_string()
+                d.code() != DiagnosticCode::OLS01007.as_str() &&
+                d.code() != DiagnosticCode::OLS01008.as_str() &&
+                d.code() != DiagnosticCode::OLS01010.as_str()
             }));
         }
         filtered_diagnostics
