@@ -1,18 +1,15 @@
 // Test the hover feature by calling get_hover on various symbols in the test addons.
 
-use odoo_ls_server::core::file_mgr::FileInfoKey;
 use odoo_ls_server::core::file_mgr::FileMgr;
 use odoo_ls_server::core::odoo::SyncOdoo;
-use odoo_ls_server::core::symbols::symbol_keys::SourceFileKey;
 use odoo_ls_server::odoo_version::OdooVersion;
 use odoo_ls_server::utils::{PathSanitizer, ToFilePath};
 use odoo_ls_server::Sy;
 use odoo_ls_server::threads::SessionInfo;
 use std::env;
-use std::fs;
 use std::path::Path;
 
-use crate::common;
+use crate::common::{self, Fixture};
 
 pub fn test_hover_on_model_field_and_method(mut session: SessionInfo) {
     let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
@@ -1171,14 +1168,14 @@ fn test_decoded_values_vs_source_offsets() {
     // Field paths, compared to the single literal `related='other_id.other_name'`. Cursor on the
     // last char of the segment: near the start of a part, a shifted segment can still contain it.
     let last_char = "other_name".len() - 1;
-    let control = main.position(35, "other_name", last_char);
+    let control = main.position(main.find_line("mirrored = "), "other_name", last_char);
     let control_hover = main.hover(&mut session, control);
     let control_targets = main.definition(&mut session, control);
     assert!(control_hover.contains("other_name"), "Control hover should show `other_name`, got: {:?}", control_hover);
     assert!(!control_targets.is_empty(), "Control definition should find `other_name`");
-    for (case, line) in [("concat inline", 87), ("concat multiline", 89), ("triple quoted", 93)] {
+    for (case, anchor) in [("concat inline", "concat_inline = "), ("concat multiline", "'.other_name'))"), ("triple quoted", "triple_quoted = ")] {
         catch(&mut failures, case, || {
-            let position = main.position(line, "other_name", last_char);
+            let position = main.position(main.find_line(anchor), "other_name", last_char);
             same_as_control(&mut session, &main, position, &control_hover, &control_targets)
         });
     }
@@ -1186,13 +1183,14 @@ fn test_decoded_values_vs_source_offsets() {
     // Comment between concatenated parts: it holds no field, and the segment wrongly laid out
     // over it ends inside an `é`.
     catch(&mut failures, "definition on a comment between concatenated parts", || {
-        let targets = non_ascii.definition(&mut session, non_ascii.position(15, "#", 0));
+        let targets = non_ascii.definition(&mut session, non_ascii.position(non_ascii.find_line("concat_commented = "), "#", 0));
         if targets.is_empty() { vec![] } else { vec![format!("expected no definition, got: {:?}", targets)] }
     });
 
     // NFKC-normalized import names (`ｏｓ` is `os`), compared to the cursor on their first char
-    for (case, line) in [("import name", 4), ("from-import module", 5)] {
+    for (case, anchor) in [("import name", "import ｏｓ"), ("from-import module", "from ｏｓ import")] {
         catch(&mut failures, case, || {
+            let line = non_ascii.find_line(anchor);
             let first_char = non_ascii.position(line, "ｏｓ", 0);
             let control_hover = non_ascii.hover(&mut session, first_char);
             let control_targets = non_ascii.definition(&mut session, first_char);
@@ -1205,6 +1203,114 @@ fn test_decoded_values_vs_source_offsets() {
     }
 
     assert!(failures.is_empty(), "Decoded values vs source offsets:\n{}", failures.join("\n"));
+}
+
+/// Hover and definition on each field of `_order = 'owner_id desc, name, id,'` lead where `self.<field>` does.
+/// A direction gets nothing.
+pub fn test_model_order_fields(mut session: SessionInfo) {
+    let test_file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join("addons")
+        .join("module_for_diagnostics")
+        .join("models")
+        .join("model_order.py")
+        .sanitize();
+    let order = Fixture::open(&mut session, &test_file);
+    let mut failures = vec![];
+
+    let fields = order.find_line("_order = 'owner_id desc, name, id,'");
+    let split = order.find_line("_order = 'owner_' 'id'");
+    let with_property = order.find_line("_order = 'owner_record.id desc, name'");
+    let comodel_property = order.find_line("_order = 'owner_id.owner_name'");
+    let annotated = order.find_line("_order: str = 'owner_id desc'");
+    let name_control = order.find_line("_ = self.name");
+    let owner_control = order.find_line("_ = self.owner_id");
+    let record_field = order.find_line("owner_record = fields.Many2one(");
+    let path_control = order.find_line("related='owner_id.owner_name'");
+
+    // (case, `self.<field>` as control, position in `_order`)
+    let cases = [
+        ("owner_id", order.position(owner_control, "owner_id", 0), order.position(fields, "owner_id", 7)),
+        ("name", order.position(name_control, "name", 0), order.position(fields, "name", 3)),
+        // A field split between the parts of `'owner_' 'id'` is found from either part
+        ("split field, first part", order.position(owner_control, "owner_id", 0), order.position(split, "'owner_'", 1)),
+        ("split field, second part", order.position(owner_control, "owner_id", 0), order.position(split, "'id'", 1)),
+        // `.id` is a property of `owner_record`: the `id` field, like a plain `id`
+        ("field with a property", order.position(record_field, "owner_record", 0), order.position(with_property, "owner_record", 3)),
+        ("property", order.position(fields, ", id", 2), order.position(with_property, ".id", 1)),
+        // Every model has the same `id`, but only the comodel has `owner_name`
+        ("property of the comodel", order.position(path_control, "owner_name", 0), order.position(comodel_property, "owner_name", 0)),
+        ("annotated assignment", order.position(owner_control, "owner_id", 0), order.position(annotated, "owner_id", 0)),
+    ];
+    for (case, control, position) in cases {
+        catch(&mut failures, case, || {
+            let mut problems = vec![];
+            let control_targets = order.definition(&mut session, control);
+            let targets = order.definition(&mut session, position);
+            if control_targets.is_empty() || targets != control_targets {
+                problems.push(format!(
+                    "definition should be {:?}, got: {:?}",
+                    control_targets, targets
+                ));
+            }
+            if order.hover(&mut session, position).is_empty() {
+                problems.push("expected a hover".to_string());
+            }
+            problems
+        });
+    }
+    // A direction, and a field outside a model's `_order`: in a plain class attribute or a local variable
+    for (case, line, needle) in [
+        ("direction", fields, "desc"),
+        ("plain class", order.find_line_in("OrderCheckPlain", "_order = 'owner_id'"), "owner_id"),
+        ("method local", order.find_line_in("OrderCheckLocal", "_order = 'owner_id'"), "owner_id"),
+    ] {
+        catch(&mut failures, case, || {
+            let targets = order.definition(&mut session, order.position(line, needle, 0));
+            if targets.is_empty() {
+                vec![]
+            } else {
+                vec![format!("expected no definition, got: {:?}", targets)]
+            }
+        });
+    }
+    // A model name in `_order` resolves to the model, as in any string (`self.env['order_check.owner']` as
+    // control), except in a model's `_order`
+    let model_name = "_order = 'order_check.owner'";
+    let control_line = order.find_line("_ = self.env['order_check.owner']");
+    let control_targets = order.definition(&mut session, order.position(control_line, "order_check.owner", 0));
+    for (case, class) in [
+        ("model name, plain class", "OrderCheckPlain"),
+        ("model name, method local", "OrderCheckLocal"),
+    ] {
+        catch(&mut failures, case, || {
+            let line = order.find_line_in(class, model_name);
+            let targets = order.definition(&mut session, order.position(line, "order_check.owner", 0));
+            if !control_targets.is_empty() && targets == control_targets {
+                vec![]
+            } else {
+                vec![format!(
+                    "definition should be {:?}, got: {:?}",
+                    control_targets, targets
+                )]
+            }
+        });
+    }
+    // A model name in a model's `_order` is a plain string, like the direction `desc`
+    let desc = order.position(fields, "desc", 0);
+    let desc_hover = order.hover(&mut session, desc);
+    let desc_targets = order.definition(&mut session, desc);
+    catch(&mut failures, "model name, model's `_order`", || {
+        let line = order.find_line_in("OrderCheckModelName", model_name);
+        same_as_control(&mut session, &order, order.position(line, "order_check.owner", 0), &desc_hover, &desc_targets)
+    });
+
+    assert!(
+        failures.is_empty(),
+        "`_order` fields:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// Hover on strings that name a model, an XML record or a module, by their context or by name.
@@ -1270,51 +1376,5 @@ fn catch(failures: &mut Vec<String>, case: &str, check: impl FnOnce() -> Vec<Str
                 .unwrap_or_default();
             failures.push(format!("{case}: panicked: {message}"));
         }
-    }
-}
-
-/// A fixture file of the session, located by text rather than by hard-coded columns.
-struct Fixture {
-    file_symbol: SourceFileKey,
-    file_info: FileInfoKey,
-    lines: Vec<String>,
-}
-
-impl Fixture {
-    fn open(session: &mut SessionInfo, path: &str) -> Fixture {
-        let file_info = session.file_mgr().get_file_info(path).unwrap();
-        let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(path)) else {
-            panic!("Failed to get file symbol of {path}");
-        };
-        let lines = fs::read_to_string(path).unwrap().lines().map(str::to_string).collect();
-        Fixture { file_symbol, file_info, lines }
-    }
-
-    /// Returns the 1-based number of the only line containing `anchor`.
-    fn find_line(&self, anchor: &str) -> u32 {
-        let lines: Vec<usize> = self.lines.iter().enumerate()
-            .filter(|(_, line)| line.contains(anchor))
-            .map(|(index, _)| index + 1)
-            .collect();
-        assert_eq!(lines.len(), 1, "`{anchor}` must be on exactly one line, found on {lines:?}");
-        lines[0] as u32
-    }
-
-    /// LSP position (UTF-16) of the `char_index`-th char of `needle`, which must appear exactly
-    /// once on the 1-based `line`.
-    fn position(&self, line: u32, needle: &str, char_index: usize) -> (u32, u32) {
-        let text = &self.lines[line as usize - 1];
-        assert_eq!(text.matches(needle).count(), 1, "`{needle}` must appear exactly once on line {line}: `{text}`");
-        let byte = text.find(needle).unwrap() + needle.char_indices().nth(char_index).unwrap().0;
-        (line - 1, text[..byte].encode_utf16().count() as u32)
-    }
-
-    fn hover(&self, session: &mut SessionInfo, (line, character): (u32, u32)) -> String {
-        common::get_hover_markdown(session, self.file_symbol, self.file_info, line, character).unwrap_or_default()
-    }
-
-    fn definition(&self, session: &mut SessionInfo, (line, character): (u32, u32)) -> Vec<(lsp_types::Uri, lsp_types::Range)> {
-        common::get_definition_locs(session, self.file_symbol, self.file_info, line, character)
-            .into_iter().map(|loc| (loc.target_uri, loc.target_range)).collect()
     }
 }

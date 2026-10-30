@@ -3,6 +3,7 @@ from . import access_operator
 from . import compute_sql
 from . import magic_fields
 from . import domain_operators
+from . import model_order
 
 from odoo import fields, models
 
