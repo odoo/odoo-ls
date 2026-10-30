@@ -5,6 +5,7 @@ from . import magic_fields
 from . import domain_operators
 from . import model_order
 from . import search_order
+from . import search_domain
 
 from odoo import fields, models
 

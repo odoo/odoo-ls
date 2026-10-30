@@ -19,6 +19,7 @@ pub mod ols03000_1_to_23;
 pub mod ols03009_operators;
 pub mod ols03018_compute_sql;
 pub mod ols03025_to_27;
+pub mod ols03011_search_methods;
 pub mod ols03028;
 pub mod ols03029;
 pub mod ols03301;
@@ -53,6 +54,7 @@ use crate::{
     ols02002::test_ols02002,
     ols03000_1_to_23::test_ols03001_23,
     ols03009_operators::test_ols03009_version_operators,
+    ols03011_search_methods::test_ols03011_search_methods,
     ols03018_compute_sql::test_ols03018_compute_sql_method,
     ols03025_to_27::test_ols03025_to_27_access_operator,
     ols03028::test_ols03028_indirect_method_inheritance,
@@ -76,6 +78,7 @@ fn test_diagnostics_with_odoo() {
     build_once_run_isolated(odoo, config, &[
         &test_ols03001_23,
         &test_ols03009_version_operators,
+        &test_ols03011_search_methods,
         &test_ols03018_compute_sql_method,
         &test_ols03025_to_27_access_operator,
         &test_ols03028_indirect_method_inheritance,
