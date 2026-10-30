@@ -8,6 +8,7 @@ use crate::features::ast_utils::StringContext;
 use crate::threads::SessionInfo;
 
 use super::call_args::resolve_call_argument;
+use super::order::{find_order_fields, order_model_class};
 
 /// What a model-related string literal resolves to. Shared by go-to-definition, hover and
 /// semantic tokens.
@@ -57,8 +58,8 @@ pub(super) fn find_model(
 }
 
 /// Resolve a model-related string to its symbols. A context that names the string's symbols
-/// decides alone: a call argument names what its parameter expects, e.g. fields or a model. Any
-/// other string is looked up by name.
+/// decides alone: a model's `_order` names only fields, and a call argument names what its
+/// parameter expects, e.g. fields or a model. Any other string is looked up by name.
 /// `SegmentPick::All` returns every dotted segment (tokens) instead of just the one under the
 /// cursor.
 pub fn resolve_string_symbols(
@@ -75,7 +76,12 @@ pub fn resolve_string_symbols(
         let offset = string.range.start().to_usize() + 1;
         let scope = session.st().get_scope_symbol(file_symbol, offset as u32, false);
         match string_ctx {
-            StringContext::ModelOrder => {},
+            StringContext::ModelOrder => {
+                if let Some(model_class) = order_model_class(session, scope) {
+                    let fields = find_order_fields(session, model_class.into(), from_module, string, pick);
+                    return StringResolution::from_members(fields);
+                }
+            },
             StringContext::CallArgument(call_expr) => {
                 if let Some(resolution) = resolve_call_argument(session, scope, from_module, string, call_expr, pick) {
                     return Some(resolution);

@@ -17,7 +17,7 @@ use crate::core::symbols::symbol_keys::{
 use crate::core::symbols::storage::SymbolTable;
 use crate::features::ast_utils::AstUtils;
 use crate::features::features_utils;
-use crate::features::features_utils::{ApiDecorator, FieldParam, SpecialArg};
+use crate::features::features_utils::{ApiDecorator, FieldParam, OrderItem, SpecialArg};
 use crate::threads::SessionInfo;
 use crate::{Sy, S};
 use itertools::Itertools;
@@ -48,6 +48,7 @@ pub enum ExpectedType {
     METHOD_NAME,
     INHERITS,
     XML_ID(Option<OYarn>), // the model the record must have, e.g. res.groups for a groups list
+    ORDER(ModelSymbolKey), // An order on the fields of this model, like `_order = "name desc"`
 }
 
 pub struct CompletionFeature;
@@ -174,17 +175,42 @@ fn complete_delete_stmt(session: &mut SessionInfo<'_>, file: SourceFileKey, stmt
     complete_expr( target, session, file, offset, false, &[])
 }
 
-fn complete_assign_stmt(session: &mut SessionInfo<'_>, file: SourceFileKey, stmt_assign: &ruff_python_ast::StmtAssign, offset: usize) -> Option<CompletionResponse> {
-    let mut expected_type = vec![];
-    if stmt_assign.targets.len() == 1
-        && let Some(target_name) = stmt_assign.targets.first().unwrap().as_name_expr() {
-            match target_name.id.as_str() {
-                "_inherit" => expected_type.push(ExpectedType::MODEL_NAME),
-                "_inherits" => expected_type.push(ExpectedType::INHERITS),
-                _ => {}
-            }
+/// Returns the expected types of `assigned_value`, from the name of `target`, e.g. model names
+/// for `_inherit`.
+fn expected_types_of_target(
+    session: &mut SessionInfo,
+    file: SourceFileKey,
+    target: &Expr,
+    assigned_value: &Expr,
+) -> Vec<ExpectedType> {
+    let Some(target_name) = target.as_name_expr() else {
+        return vec![];
+    };
+    match target_name.id.as_str() {
+        "_inherit" => vec![ExpectedType::MODEL_NAME],
+        "_inherits" => vec![ExpectedType::INHERITS],
+        "_order" => {
+            let scope = get_and_build_scope(session, file, assigned_value.range().start().to_u32(), true);
+            features_utils::order_model_class(session, scope)
+                .map(|class| ExpectedType::ORDER(class.into()))
+                .into_iter()
+                .collect()
         }
+        _ => vec![],
+    }
+}
+
+fn complete_assign_stmt(
+    session: &mut SessionInfo<'_>,
+    file: SourceFileKey,
+    stmt_assign: &ruff_python_ast::StmtAssign,
+    offset: usize,
+) -> Option<CompletionResponse> {
     if offset > stmt_assign.value.range().start().to_usize() && offset <= stmt_assign.value.range().end().to_usize() {
+        let expected_type = match stmt_assign.targets.as_slice() {
+            [target] => expected_types_of_target(session, file, target, &stmt_assign.value),
+            _ => vec![],
+        };
         return complete_expr( &stmt_assign.value, session, file, offset, false, &expected_type);
     }
     None
@@ -200,7 +226,8 @@ fn complete_aug_assign_stmt(session: &mut SessionInfo<'_>, file: SourceFileKey, 
 fn complete_ann_assign_stmt(session: &mut SessionInfo<'_>, file: SourceFileKey, stmt_ann_assign: &ruff_python_ast::StmtAnnAssign, offset: usize) -> Option<CompletionResponse> {
     if let Some(expr) = stmt_ann_assign.value.as_ref()
         && offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize() {
-            return complete_expr( expr, session, file, offset, false, &[]);
+            let expected_type = expected_types_of_target(session, file, &stmt_ann_assign.target, expr);
+            return complete_expr( expr, session, file, offset, false, &expected_type);
         }
     None
 }
@@ -867,6 +894,14 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
                     });
                 }
             },
+            &ExpectedType::ORDER(model) => complete_order(
+                session,
+                model,
+                expr_string_literal,
+                offset,
+                current_module,
+                &mut items,
+            ),
             ExpectedType::CLASS(_) => {},
             ExpectedType::INHERITS => {},
         }
@@ -1298,6 +1333,113 @@ fn get_completion_item_kind(typ: &SymType) -> CompletionItemKind {
         SymType::XML_DELETE => CompletionItemKind::CONSTANT,
         SymType::JS_FILE => CompletionItemKind::FILE,
     }
+}
+
+/// Adds to `items` the completions of the order item under the cursor, on `model`, e.g. in
+/// `_order = "name desc nulls last, partner_id.id"`. Offers the fields for the first word, `id`
+/// after a many2one and a `.`, and `asc`, `desc`, `nulls first` and `nulls last` after the field.
+fn complete_order(
+    session: &mut SessionInfo,
+    model: ModelSymbolKey,
+    order_string: &ruff_python_ast::ExprStringLiteral,
+    offset: usize,
+    current_module: Option<ModuleKey>,
+    items: &mut Vec<CompletionItem>,
+) {
+    let order = order_string.value.to_str();
+    let Some(cursor) = AstUtils::index_in_string(order_string, TextSize::new(offset as u32)) else {
+        return;
+    };
+    let Some(item) = OrderItem::split_order(order).find(|item| item.contains_cursor(cursor)) else {
+        return;
+    };
+    let before_cursor = &order[item.start..cursor];
+    let (previous, current_word) = before_cursor
+        .rsplit_once(char::is_whitespace)
+        .unwrap_or(("", before_cursor));
+    let previous_words: Vec<&str> = previous.split_whitespace().collect();
+    match previous_words.split_first() {
+        None => match current_word.split_once('.') {
+            Some((field, property_prefix)) => add_order_property(
+                session,
+                items,
+                current_module,
+                model,
+                field,
+                property_prefix,
+            ),
+            None => add_model_attributes(
+                session,
+                items,
+                current_module,
+                model.into(),
+                false,
+                true,
+                false,
+                current_word,
+                &None,
+            ),
+        },
+        Some((_field, keywords)) => {
+            let next: Vec<&str> = OrderItem::next_keywords(keywords)
+                .iter()
+                .flat_map(|&keyword| {
+                    if keyword == "nulls" {
+                        vec!["nulls first", "nulls last"]
+                    } else {
+                        vec![keyword]
+                    }
+                })
+                .collect();
+            add_order_keywords(items, &next, current_word);
+        }
+    }
+}
+
+/// Offers `id`, the only property the validator accepts on a many2one.
+fn add_order_property(
+    session: &mut SessionInfo,
+    items: &mut Vec<CompletionItem>,
+    current_module: Option<ModuleKey>,
+    model: ModelSymbolKey,
+    field: &str,
+    property_prefix: &str,
+) {
+    if !"id".starts_with(property_prefix) {
+        return;
+    }
+    let mut walker = DeepFieldEvalWalker::new(model.into(), current_module);
+    let _ = walker.get_model_fields(session, model.into(), field);
+    if !walker.last_field_is_many2one(session) {
+        return;
+    }
+    let Some(comodel) = walker.get_model_symbol(session) else {
+        return;
+    };
+    if let Some(&id) = walker.get_model_fields(session, comodel, "id").first() {
+        let context =
+            Context::from_iter([(ContextKey::BaseAttr, ContextValue::SYMBOL(comodel.into()))]);
+        items.push(build_completion_item_from_symbols(
+            session,
+            vec![id],
+            "id",
+            context,
+        ));
+    }
+}
+
+fn add_order_keywords(items: &mut Vec<CompletionItem>, keywords: &[&str], current_word: &str) {
+    let current_word = current_word.to_ascii_lowercase();
+    items.extend(
+        keywords
+            .iter()
+            .filter(|keyword| keyword.starts_with(&current_word))
+            .map(|keyword| CompletionItem {
+                label: keyword.to_string(),
+                kind: Some(lsp_types::CompletionItemKind::KEYWORD),
+                ..Default::default()
+            }),
+    );
 }
 
 fn get_and_build_scope(
