@@ -37,7 +37,7 @@ use crate::{
         test_lambda_is_not_a_member, test_list_element_completion, test_magic_field_comodel_completion,
         test_object_members_completion, test_selection_field_method_completion,
         test_order_completion_annotated, test_order_completion_by_word, test_order_completion_outside_model,
-        test_order_completion_with_escape,
+        test_order_completion_with_escape, test_order_kwarg_completion,
     },
     test_controller::{test_request_env_definition, test_request_env_subscript, test_request_type_hover},
     test_env_attributes::{test_env_attributes_resolve, test_env_user_through_variable_resolves},
@@ -153,6 +153,7 @@ fn test_features() {
         &test_xml_id_completion,
         &test_order_completion_with_escape,
         &test_order_completion_by_word,
+        &test_order_kwarg_completion,
         &test_order_completion_annotated,
         &test_order_completion_outside_model,
     ]);

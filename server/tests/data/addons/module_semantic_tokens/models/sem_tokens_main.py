@@ -117,3 +117,13 @@ class SemTokensHiddenComodel(models.Model):
 
     # module_2 is not a dependency of this module
     hidden_id = fields.Many2one('module_2.custom_model')
+
+
+class SemTokensSearchOrderModelName(models.Model):
+    _inherit = 'sem.tokens.usage'
+
+    def search_order_model_name(self):
+        # The order of a search method only holds fields, like a model's `_order`
+        self.search([], order='sem.tokens.other')
+        # Also when the override in sem_tokens_calls.py takes it in `**kwargs`: the base method declares it
+        return self._search([], order='sem.tokens.other')

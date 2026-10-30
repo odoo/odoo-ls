@@ -1297,7 +1297,8 @@ pub fn test_model_order_fields(mut session: SessionInfo) {
             }
         });
     }
-    // A model name in a model's `_order` is a plain string, like the direction `desc`
+    // A model name in a model's `_order`, or in the order of a search method, is a plain string, like the
+    // direction `desc`
     let desc = order.position(fields, "desc", 0);
     let desc_hover = order.hover(&mut session, desc);
     let desc_targets = order.definition(&mut session, desc);
@@ -1305,6 +1306,26 @@ pub fn test_model_order_fields(mut session: SessionInfo) {
         let line = order.find_line_in("OrderCheckModelName", model_name);
         same_as_control(&mut session, &order, order.position(line, "order_check.owner", 0), &desc_hover, &desc_targets)
     });
+    let main = Fixture::open(
+        &mut session,
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("data")
+            .join("addons")
+            .join("module_semantic_tokens")
+            .join("models")
+            .join("sem_tokens_main.py")
+            .sanitize(),
+    );
+    for (case, anchor) in [
+        ("model name, search order", "self.search([], order='sem.tokens.other')"),
+        ("model name, overridden search order", "self._search([], order='sem.tokens.other')"),
+    ] {
+        catch(&mut failures, case, || {
+            let line = main.find_line_in("SemTokensSearchOrderModelName", anchor);
+            same_as_control(&mut session, &main, main.position(line, "sem.tokens.other", 0), &desc_hover, &desc_targets)
+        });
+    }
 
     assert!(
         failures.is_empty(),

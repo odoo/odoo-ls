@@ -25,7 +25,8 @@ pub fn test_semantic_tokens_python(mut session: SessionInfo) {
     let module = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests").join("data").join("addons").join("module_semantic_tokens");
 
-    let main = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_main.py").sanitize());
+    let main_source = Fixture::open(&mut session, &module.join("models").join("sem_tokens_main.py").sanitize());
+    let main = TokenFile::of(&main_source, &mut session);
     let manifest = TokenFile::load(&mut session, &module.join("__manifest__.py").sanitize());
 
     let calls = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_calls.py").sanitize());
@@ -55,6 +56,7 @@ pub fn test_semantic_tokens_python(mut session: SessionInfo) {
     check_quoted_field_path_tokens(&main);
     check_escaped_field_path_tokens(&main);
     check_model_order_tokens(&order_source, &order);
+    check_search_order_tokens(&main_source, &main);
     check_non_ascii_concatenated_tokens(&non_ascii);
 }
 
@@ -236,6 +238,15 @@ fn check_model_order_tokens(source: &Fixture, order: &TokenFile) {
     check(order, editor_line_in("OrderCheckModelName", model_name), "order_check.owner", None);
 }
 
+/// The order of a search method only holds fields, like a model's `_order`: a model name in it is not
+/// coloured as a model, also when the override takes it in `**kwargs`.
+fn check_search_order_tokens(source: &Fixture, main: &TokenFile) {
+    let editor_line_in = |class, anchor| source.find_line_in(class, anchor) + 1;
+    let class = "SemTokensSearchOrderModelName";
+    check(main, editor_line_in(class, "self.search([], order='sem.tokens.other')"), "sem.tokens.other", None);
+    check(main, editor_line_in(class, "self._search([], order='sem.tokens.other')"), "sem.tokens.other", None);
+}
+
 /// A non-ASCII comment between concatenated parts: no segment may end inside one of its
 /// multi-byte characters, and `other_name` is still coloured on its own line.
 fn check_non_ascii_concatenated_tokens(non_ascii: &TokenFile) {
@@ -280,6 +291,16 @@ fn check_call_context_tokens(calls: &TokenFile) {
     // A domain given to `search` by keyword is resolved as one given by position
     check(calls, 14, "other_id", Some((PROPERTY, &[])));
     check(calls, 14, "other_name", Some((PROPERTY, &[])));
+    // The order of a search method colours the fields of the model searched, by keyword or by position
+    check(calls, 18, "other_id", Some((PROPERTY, &[])));
+    check(calls, 18, "desc", None);
+    check(calls, 18, "name", Some((PROPERTY, &[])));
+    check(calls, 19, "other_id", Some((PROPERTY, &[])));
+    check(calls, 20, "other_name", Some((PROPERTY, &[])));
+    check(calls, 22, "mirrored", None);
+    // An override that takes the order in `**kwargs` or `*args`. The base method declares it
+    check(calls, 33, "other_id", Some((PROPERTY, &[])));
+    check(calls, 34, "name", Some((PROPERTY, &[])));
 }
 
 /// The semantic tokens of one file, next to its source lines so assertions can name an
