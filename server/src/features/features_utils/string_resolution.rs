@@ -68,9 +68,10 @@ pub(super) fn find_model(
 }
 
 /// Resolve a model-related string to its symbols. A context that says what the string names
-/// resolves it alone, even to nothing: a model's `_order` names fields, and a call argument names
-/// what its parameter expects, e.g. fields or a model. Only a string where a name can appear is
-/// looked up by name (a module, a model or an XML id), e.g. `self.env['res.partner']`.
+/// resolves it alone, even to nothing: an order (a model's `_order`, or the `order` of a search
+/// method) names fields, and a call argument names what its parameter expects, e.g. fields or a
+/// model. Only a string where a name can appear is looked up by name (a module, a model or an XML
+/// id), e.g. `self.env['res.partner']`.
 /// `SegmentPick::All` returns every dotted segment (tokens) instead of just the one under the
 /// cursor.
 pub fn resolve_string_symbols(
