@@ -42,6 +42,8 @@ pub fn test_ols03029_model_order(mut session: SessionInfo) {
         // Each alternative assignment of `_order` is validated
         ("_order = 'unknown_if_field'", Some(("OLS03014", "unknown_if_field"))),
         ("_order = 'unknown_else_field'", Some(("OLS03014", "unknown_else_field"))),
+        // With `# noqa: OLS03014` on the class, only the wrong direction is reported
+        ("_order = 'unknown_noqa_field dsc'", Some(("OLS03029", "dsc"))),
     ];
     let failures = case_failures(&mut session, "model_order.py", cases);
     assert!(failures.is_empty(), "_order diagnostics:\n{}", failures.join("\n"));

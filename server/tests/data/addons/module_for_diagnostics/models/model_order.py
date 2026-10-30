@@ -164,6 +164,13 @@ class OrderCheckAlternatives(models.Model):
         _order = 'unknown_else_field'
 
 
+# noqa: OLS03014
+class OrderCheckClassNoqa(models.Model):
+    _inherit = 'order_check.record'
+    # The class's noqa silences the unknown field, not the wrong direction
+    _order = 'unknown_noqa_field dsc'
+
+
 # What the other tests read: `_order` as it is completed, coloured, hovered and followed.
 
 class OrderCheckControls(models.Model):
