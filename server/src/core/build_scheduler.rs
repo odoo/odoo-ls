@@ -194,9 +194,6 @@ impl BuildScheduler {
             }
             if session.sync_odoo.terminate_rebuild.load(Ordering::SeqCst){
                 info!("Terminating rebuilds due to server shutdown");
-                if let Some(reporter) = &mut reporter {
-                    reporter.end();
-                }
                 return false;
             }
             let sym = BuildScheduler::pop_item(session, BuildSteps::ARCH);
@@ -235,9 +232,6 @@ impl BuildScheduler {
             }
             if no_validation {
                 session.request_delayed_rebuild();
-                if let Some(reporter) = &mut reporter {
-                    reporter.end();
-                }
                 break;
             }
             if session.sync_odoo.state_init == InitState::ODOO_READY
@@ -263,9 +257,6 @@ impl BuildScheduler {
         }
         session.sync_odoo.import_cache = None;
         session.sync_odoo.watched_file_updates = 0;
-        if let Some(reporter) = &mut reporter {
-            reporter.end();
-        }
         trace!("Leaving rebuild with remaining tasks: {:?} - {:?} - {:?}", bs!(session).rebuild_arch.len(), bs!(session).rebuild_arch_eval.len(), bs!(session).rebuild_validation.len());
         true
     }

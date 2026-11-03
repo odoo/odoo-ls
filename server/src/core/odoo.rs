@@ -804,7 +804,6 @@ impl SyncOdoo {
         }
         session.sync_odoo.import_cache = None;
         let modules_count = session.sync_odoo.modules.len();
-        reporter.end();
         info!("End building modules. {} modules loaded", modules_count);
         session.log_message(MessageType::INFO, format!("End building modules. {} modules loaded", modules_count));
         session.sync_odoo.state_init = InitState::ODOO_READY;
