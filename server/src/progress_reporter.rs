@@ -52,10 +52,6 @@ impl ProgressReporterRemaining {
             percentage: None,
         }));
     }
-
-    pub fn end(&mut self) {
-        self.notifier.end();
-    }
 }
 
 /// Progress reporter that reports progress as a percentage
@@ -84,10 +80,6 @@ impl ProgressReporterPercentage {
         }));
         self.last_reported_progress = progress;
     }
-
-    pub fn end(&mut self) {
-        self.notifier.end();
-    }
 }
 
 
@@ -114,12 +106,6 @@ impl Notifier {
             percentage: initial_percentage,
         }));
         notifier
-    }
-
-    fn end(&self) {
-        self.send(WorkDoneProgress::End(WorkDoneProgressEnd {
-            message: None,
-        }))
     }
 
     fn send(&self, progress: WorkDoneProgress) {
