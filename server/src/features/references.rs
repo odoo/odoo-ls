@@ -8,6 +8,7 @@ use crate::core::symbols::storage::XmlDataParent;
 use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, XmlFileKey};
 use crate::core::symbols::storage::SymbolTable;
 use crate::features::definition::DefinitionFeature;
+use crate::features::features_utils::position_in_lsp_range;
 use crate::features::goto_utils::{GotoRequest, GotoSourceType, GotoUtils};
 use crate::features::js_references;
 use crate::features::node_index_ast::IndexedModule;
@@ -295,7 +296,7 @@ impl ReferenceFeature {
         let template_refs = session.sync_odoo.component_mgr.template_refs_by_file(&file_path);
         for template_ref in template_refs {
             let range = session.file_mgr()[file_info].text_range_to_range(template_ref.range, encoding);
-            if Self::position_in_lsp_range(line, character, &range) {
+            if position_in_lsp_range(line, character, &range) {
                 let refs = Self::collect_template_name_references(session, &template_ref.t_name);
                 return if refs.is_empty() { None } else { Some(refs) };
             }
@@ -321,16 +322,6 @@ impl ReferenceFeature {
 
         let locations = Self::collect_template_name_references(session, &template_name);
         if locations.is_empty() { None } else { Some(locations) }
-    }
-
-    /// Whether an LSP position falls within `range` (end-inclusive, matching the cursor
-    /// hit-test used for the `static template` string).
-    fn position_in_lsp_range(line: u32, character: u32, range: &lsp_types::Range) -> bool {
-        let after_start = line > range.start.line
-            || (line == range.start.line && character >= range.start.character);
-        let before_end = line < range.end.line
-            || (line == range.end.line && character <= range.end.character);
-        after_start && before_end
     }
 
     /// Collect every reference to an OWL/QWeb template *name*: the `<t t-name>` declaration,
