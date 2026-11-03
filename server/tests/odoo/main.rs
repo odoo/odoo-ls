@@ -46,7 +46,7 @@ use crate::{
         test_lambda_parameter_scoping, test_model_subscription, test_xml_definition, test_xml_hover,
     },
     test_hooks::test_search_eval_hook,
-    test_inherits_of_mixin::test_inherits_of_mixin,
+    test_inherits_of_mixin::{test_inherits_of_mixin, test_inherits_of_mixin_xml},
     test_instance_attributes::test_instance_attributes_definition,
     test_object_members::test_object_members_on_model,
     test_language::{
@@ -106,6 +106,7 @@ fn test_get_symbol() {
         &test_definition,
         &test_instance_attributes_definition,
         &test_inherits_of_mixin,
+        &test_inherits_of_mixin_xml,
         &test_object_members_on_model,
     ]);
 }
