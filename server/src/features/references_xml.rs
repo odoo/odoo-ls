@@ -25,7 +25,7 @@ impl XmlAstReferenceVisitor {
         let path = session.st()[file_symbol].path.clone();
         let uri = FileMgr::pathname2uri(&path);
         
-        results.iter().map(|range|
+        results.into_iter().map(|range|
             Location {
                 uri: uri.clone(),
                 range: FileMgr::std_range_to_range(session, &path, range),

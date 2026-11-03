@@ -10,7 +10,7 @@ use rustc_hash::FxHasher;
 use slotmap::{SlotMap, new_key_type};
 use tracing::{error, warn};
 use std::path::Path;
-use crate::core::{diagnostics::{Diag, create_diag}, js_arch_builder::{ImportSource, JsDeclaration, JsExportKind, JsImportKind, span_to_range}};
+use crate::{core::{diagnostics::{Diag, create_diag}, js_arch_builder::{ImportSource, JsDeclaration, JsExportKind, JsImportKind, span_to_range}}, utils::range_to_text_range};
 use crate::core::js_arch_builder::ComponentDescriptor;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
@@ -1038,35 +1038,9 @@ impl FileMgr {
     }
 
 
-    pub fn std_range_to_range(session: &mut SessionInfo, path: &str, range: &std::ops::Range<usize>) -> Range {
-        let file = if Self::is_untitled(path) {
-            session.file_mgr().untitled_files.get(path)
-        } else {
-            session.file_mgr().files.get(path)
-        };
-        if let Some(&file) = file {
-            if session.file_mgr()[file].file_info_ast.text_document.is_none() {
-                FileInfo::prepare_ast(session, file);
-            }
-            return session.file_mgr()[file].std_range_to_range(range, session.sync_odoo.encoding);
-        }
-        // For untitled, never try to read from disk
-        if Self::is_untitled(path) {
-            session.log_message(MessageType::ERROR, format!("Untitled file {} not found in memory", path));
-            return Range::default();
-        }
-        //file not in cache, let's load text_document on the fly
-        match fs::read_to_string(path) {
-            Ok(content) => {
-                let text_document = TextDocument::new(content, -1);
-                return Range {
-                    start: FileInfo::offset_to_position_with_text_document(&text_document, range.start as u32, session.sync_odoo.encoding),
-                    end: FileInfo::offset_to_position_with_text_document(&text_document, range.end as u32, session.sync_odoo.encoding)
-                };
-            },
-            Err(_) => session.log_message(MessageType::ERROR, format!("Failed to read file {}", path))
-        };
-        Range::default()
+    pub fn std_range_to_range(session: &mut SessionInfo, path: &str, range: std::ops::Range<usize>) -> Range {
+        let text_range = range_to_text_range(range);
+        Self::text_range_to_range(session, path, text_range)
     }
 
     /// Returns true if the path/uri is an untitled (in-memory) file.
