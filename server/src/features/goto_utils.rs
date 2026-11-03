@@ -244,12 +244,12 @@ impl GotoUtils {
         if let Ok(document) = document {
             let root = document.root_element();
             let (xml_ast_results, origin_range) = XmlAstUtils::get_symbols(session, file_symbol, root, offset, true);
+            let path = session.sync_odoo.symbol_table.path(file_symbol).to_string();
             for xml_ast_result in xml_ast_results {
                 sources.push({
-                    let path = session.sync_odoo.symbol_table.path(file_symbol).to_string();
                     GotoSource {
                         source: GotoSourceType::SymbolKey(xml_ast_result),
-                        origin_selection_range: Some(FileMgr::std_range_to_range(session, &path, origin_range.as_ref().unwrap()))
+                        origin_selection_range: Some(FileMgr::std_range_to_range(session, &path, origin_range.clone().unwrap()))
                     }
                 });
             }
