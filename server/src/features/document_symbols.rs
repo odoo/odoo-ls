@@ -236,13 +236,16 @@ impl DocumentSymbolFeature {
 
     fn visit_import(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_import: &StmtImport) {
         for name in stmt_import.names.iter() {
-            results.push(Self::doc_symbol_for_variable(session, file_info, &name.name, name.range));
+            let identif = name.asname.as_ref().unwrap_or(&name.name);
+            results.push(Self::doc_symbol_for_variable(session, file_info, &identif.id, identif.range));
         }
     }
 
     fn visit_import_from(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_import_from: &StmtImportFrom) {
         for name in stmt_import_from.names.iter() {
-            results.push(Self::doc_symbol_for_variable(session, file_info, &name.name, name.range));
+            let identif = name.asname.as_ref().unwrap_or(&name.name);
+            if identif.id == "*" { continue; }
+            results.push(Self::doc_symbol_for_variable(session, file_info, &identif.id, identif.range));
         }
     }
 
