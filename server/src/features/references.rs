@@ -398,64 +398,37 @@ impl ReferenceFeature {
         session.file_mgr()[file_info].file_info_ast.ast.as_py_ast().cloned().map(|py_ast| (manifest_path, py_ast))
     }
 
+    /// Returns the value of `manifest_key`
+    fn find_in_manifest<'a>(py_ast: &'a IndexedModule, manifest_key: &str) -> Option<&'a Expr> {
+        let [Stmt::Expr(e)] = &py_ast.get_stmts() else { return None };
+        let Expr::Dict(d) = &*e.value else { return None };
+        // In case of duplicate keys, the last one prevails
+        d.items.iter().rev()
+            .find(|item| matches!(&item.key, Some(Expr::StringLiteral(k)) if k.value.to_str() == manifest_key))
+            .map(|item| &item.value)
+    }
+
     //the name inside the manifest will be different, so we only search for the key in this module and return the location with the range
-    fn find_name_in_manifest(session: &mut SessionInfo, module: ModuleKey) -> Vec<Location> {
-        let mut locations = Vec::new();
-        let Some((manifest_path, py_ast)) = Self::get_manifest_ast(session, module) else {
-            return locations;
-        };
-        let stmts = py_ast.get_stmts();
-        if stmts.len() != 1 {
-            return locations;
-        }
-        let Stmt::Expr(e) = &stmts[0] else {return locations;};
-        let Expr::Dict(d) = &*e.value else {return locations;};
-        for dict_item in d.items.iter() {
-            let Some(key) = dict_item.key.as_ref() else {continue;};
-            let value = &dict_item.value;
-            let Expr::StringLiteral(key_s) = key else {continue;};
-            let Expr::StringLiteral(value_s) = value else {continue;};
-            if key_s.value.to_str() == "name" {
-                let range = FileMgr::text_range_to_range(session, &manifest_path, value_s.range());
-                locations.push(Location {
-                    uri: FileMgr::pathname2uri(&manifest_path),
-                    range,
-                });
-            }
-        }
-        locations
+    fn find_name_in_manifest(session: &mut SessionInfo, module: ModuleKey) -> Option<Location> {
+        let (manifest_path, py_ast) = Self::get_manifest_ast(session, module)?;
+        let value = Self::find_in_manifest(&py_ast, "name")?.as_string_literal_expr()?;
+        Some(Location {
+            uri: FileMgr::pathname2uri(&manifest_path),
+            range: FileMgr::text_range_to_range(session, &manifest_path, value.range()),
+        })
     }
 
     fn find_depend_in_manifest(session: &mut SessionInfo, module: ModuleKey, module_name: &str) -> Vec<Location> {
-        let mut locations = Vec::new();
-        let Some((manifest_path, py_ast)) = Self::get_manifest_ast(session, module) else {
-            return locations;
-        };
-        let stmts = py_ast.get_stmts();
-        if stmts.len() != 1 {
-            return locations;
-        }
-        let Stmt::Expr(e) = &stmts[0] else {return locations;};
-        let Expr::Dict(d) = &*e.value else {return locations;};
-        for dict_item in d.items.iter() {
-            let Some(key) = dict_item.key.as_ref() else {continue;};
-            let value = &dict_item.value;
-            let Expr::StringLiteral(key_s) = key else {continue;};
-            let Expr::List(depends_d) = value else {continue;};
-            if key_s.value.to_str() == "depends" {
-                for value in depends_d.elts.iter() {
-                    let Expr::StringLiteral(value_s) = value else {continue;};
-                    if value_s.value.to_str() == module_name {
-                        let range = FileMgr::text_range_to_range(session, &manifest_path, value_s.range());
-                        locations.push(Location {
-                            uri: FileMgr::pathname2uri(&manifest_path),
-                            range,
-                        });
-                    }
-                }
-            }
-        }
-        locations
+        let Some((manifest_path, py_ast)) = Self::get_manifest_ast(session, module) else { return vec![] };
+        let Some(Expr::List(depends_list)) = Self::find_in_manifest(&py_ast, "depends") else { return vec![] };
+        depends_list.elts.iter()
+            .filter_map(|elem| elem.as_string_literal_expr())
+            .filter(|value_s| value_s.value.to_str() == module_name)
+            .map(|value_s| Location {
+                uri: FileMgr::pathname2uri(&manifest_path),
+                range: FileMgr::text_range_to_range(session, &manifest_path, value_s.range()),
+            })
+            .collect()
     }
 }
 
