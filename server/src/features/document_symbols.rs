@@ -1,6 +1,6 @@
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Range, SymbolKind};
 use ruff_python_ast::{Expr, Stmt, StmtAnnAssign, StmtAssign, StmtAugAssign, StmtClassDef, StmtFor, StmtFunctionDef, StmtGlobal, StmtIf, StmtImport, StmtImportFrom, StmtMatch, StmtNonlocal, StmtTry, StmtTypeAlias, StmtWhile, StmtWith};
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextRange};
 
 use crate::{S, core::{file_mgr::{Ast, FileInfoKey}, python_utils::{Assign, AssignTargetType, unpack_assign}}, threads::SessionInfo};
 
@@ -77,17 +77,7 @@ impl DocumentSymbolFeature {
             .chain(stmt_function_def.parameters.vararg.iter().map(|x| &**x))
             .chain(stmt_function_def.parameters.kwonlyargs.iter().map(|x| &x.parameter))
             .chain(stmt_function_def.parameters.kwarg.iter().map(|x| &**x)) {
-                children_symbols.push(DocumentSymbol{
-                name: arg.name.id.to_string(),
-                detail: None,
-                kind: SymbolKind::VARIABLE,
-                tags: None,
-                #[allow(deprecated)]
-                deprecated: None,
-                range: session.file_mgr()[file_info].text_range_to_range(arg.range, session.sync_odoo.encoding),
-                selection_range: session.file_mgr()[file_info].text_range_to_range(arg.range, session.sync_odoo.encoding),
-                children: None
-            });
+                children_symbols.push(Self::doc_symbol_for_variable(session, file_info, &arg.name.id, arg.range));
         }
         for child in stmt_function_def.body.iter() {
             DocumentSymbolFeature::visit_stmt(session, child, &mut children_symbols, file_info);
@@ -145,17 +135,7 @@ impl DocumentSymbolFeature {
         for assign in assigns.iter() {
             match assign.target {
                 AssignTargetType::Name(ref target_name) => {
-                    results.push(DocumentSymbol{
-                        name: target_name.id.to_string(),
-                        detail: None,
-                        kind: SymbolKind::VARIABLE,
-                        tags: None,
-                        #[allow(deprecated)]
-                        deprecated: None,
-                        range: session.file_mgr()[file_info].text_range_to_range(target_name.range, session.sync_odoo.encoding),
-                        selection_range: session.file_mgr()[file_info].text_range_to_range(target_name.range, session.sync_odoo.encoding),
-                        children: None,
-                    });
+                    results.push(Self::doc_symbol_for_variable(session, file_info, &target_name.id, target_name.range));
                 },
                 AssignTargetType::Attribute(_) => {
 
@@ -169,17 +149,7 @@ impl DocumentSymbolFeature {
             Expr::Name(ref name) => name.clone(),
             _ => {return;}
         };
-        results.push(DocumentSymbol{
-            name: name.id.to_string(),
-            detail: None,
-            kind: SymbolKind::VARIABLE,
-            tags: None,
-            #[allow(deprecated)]
-            deprecated: None,
-            range: session.file_mgr()[file_info].text_range_to_range(stmt_type_alias.range(), session.sync_odoo.encoding),
-            selection_range: session.file_mgr()[file_info].text_range_to_range(stmt_type_alias.range(), session.sync_odoo.encoding),
-            children: None
-        });
+        results.push(Self::doc_symbol_for_variable(session, file_info, &name.id, stmt_type_alias.range()));
     }
 
     fn visit_for(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_for: &StmtFor) {
@@ -225,17 +195,7 @@ impl DocumentSymbolFeature {
                     Expr::Name(ref name) => name.clone(),
                     _ => {continue;}
                 };
-                results.push(DocumentSymbol{
-                    name: name.id.to_string(),
-                    detail: None,
-                    kind: SymbolKind::VARIABLE,
-                    tags: None,
-                    #[allow(deprecated)]
-                    deprecated: None,
-                    range: session.file_mgr()[file_info].text_range_to_range(var.range(), session.sync_odoo.encoding),
-                    selection_range: session.file_mgr()[file_info].text_range_to_range(var.range(), session.sync_odoo.encoding),
-                    children: None
-                });
+                results.push(Self::doc_symbol_for_variable(session, file_info, &name.id, var.range()));
             }
         }
         for child in stmt_with.body.iter() {
@@ -259,17 +219,7 @@ impl DocumentSymbolFeature {
         for handler in stmt_match.handlers.iter() {
             if let Some(handler) = handler.as_except_handler() {
                 if let Some(name) = &handler.name {
-                    results.push(DocumentSymbol{
-                        name: name.id.to_string(),
-                        detail: None,
-                        kind: SymbolKind::VARIABLE,
-                        tags: None,
-                        #[allow(deprecated)]
-                        deprecated: None,
-                        range: session.file_mgr()[file_info].text_range_to_range(name.range(), session.sync_odoo.encoding),
-                        selection_range: session.file_mgr()[file_info].text_range_to_range(name.range(), session.sync_odoo.encoding),
-                        children: None
-                    });
+                    results.push(Self::doc_symbol_for_variable(session, file_info, &name.id, name.range));
                 }
                 for child in handler.body.iter() {
                     DocumentSymbolFeature::visit_stmt(session, child, results, file_info);
@@ -286,65 +236,40 @@ impl DocumentSymbolFeature {
 
     fn visit_import(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_import: &StmtImport) {
         for name in stmt_import.names.iter() {
-            results.push(DocumentSymbol{
-                name: name.name.to_string(),
-                detail: None,
-                kind: SymbolKind::VARIABLE,
-                tags: None,
-                #[allow(deprecated)]
-                deprecated: None,
-                range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                selection_range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                children: None
-            });
+            results.push(Self::doc_symbol_for_variable(session, file_info, &name.name, name.range));
         }
     }
 
     fn visit_import_from(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_import_from: &StmtImportFrom) {
         for name in stmt_import_from.names.iter() {
-            results.push(DocumentSymbol{
-                name: name.name.to_string(),
-                detail: None,
-                kind: SymbolKind::VARIABLE,
-                tags: None,
-                #[allow(deprecated)]
-                deprecated: None,
-                range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                selection_range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                children: None
-            });
+            results.push(Self::doc_symbol_for_variable(session, file_info, &name.name, name.range));
         }
     }
 
     fn visit_global(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_global: &StmtGlobal) {
         for name in stmt_global.names.iter() {
-            results.push(DocumentSymbol{
-                name: name.id.to_string(),
-                detail: None,
-                kind: SymbolKind::VARIABLE,
-                tags: None,
-                #[allow(deprecated)]
-                deprecated: None,
-                range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                selection_range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                children: None
-            });
+            results.push(Self::doc_symbol_for_variable(session, file_info, &name.id, name.range));
         }
     }
 
     fn visit_nonlocal(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_nonlocal: &StmtNonlocal) {
         for name in stmt_nonlocal.names.iter() {
-            results.push(DocumentSymbol{
-                name: name.id.to_string(),
-                detail: None,
-                kind: SymbolKind::VARIABLE,
-                tags: None,
-                #[allow(deprecated)]
-                deprecated: None,
-                range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                selection_range: session.file_mgr()[file_info].text_range_to_range(name.range, session.sync_odoo.encoding),
-                children: None
-            });
+            results.push(Self::doc_symbol_for_variable(session, file_info, &name.id, name.range));
+        }
+    }
+
+    fn doc_symbol_for_variable(session: &SessionInfo, file_info: FileInfoKey, id: &str, range: TextRange) -> DocumentSymbol {
+        let lsp_range = session.file_mgr()[file_info].text_range_to_range(range, session.sync_odoo.encoding);
+        DocumentSymbol{
+            name: id.to_string(),
+            detail: None,
+            kind: SymbolKind::VARIABLE,
+            tags: None,
+            #[allow(deprecated)]
+            deprecated: None,
+            range: lsp_range,
+            selection_range: lsp_range,
+            children: None
         }
     }
 
