@@ -366,7 +366,7 @@ impl SymbolTable {
         for child in self.children(key) {
             self.remove(child);
         }
-        for ext_var in self.ext_symbols.remove(key) {
+        for ext_var in self.remove_all_ext_symbols(key) {
             self.remove(ext_var.into());
         }
         match key {
