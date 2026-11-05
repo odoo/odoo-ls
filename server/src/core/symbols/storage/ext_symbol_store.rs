@@ -64,27 +64,6 @@ impl ExtSymbolStore {
         removed
     }
 
-    /// Considers that the giving key will be deleted, so remove everything related to it (owner or target)
-    /// Returns the variable keys (strong keys) removed in the process, for
-    /// later removal from the symbol table
-    /// Do not call directly, rather use symbolTable.remove_ext_symbols(key)
-    pub(super) fn remove(&mut self, key: SymbolKey) -> Vec<VariableKey> {
-        // key as owner
-        let mut orphaned = self.remove_owned(key);
-
-        // key as target
-        self.owners_by_target.remove(&key);
-        // key as target in symbols_by_owner
-        for decl in self.symbols_by_owner.values_mut() {
-            if let Some(named) = decl.remove(&key) {
-                for sections in named.into_values() {
-                    orphaned.extend(sections.into_values().flatten());
-                }
-            }
-        }
-        orphaned
-    }
-
     // Gets the symbol (`name`) injected by `owner` into `target`
     pub fn get(&self, owner: SymbolKey, target: SymbolKey, name: &str) -> Vec<VariableKey> {
         let Some(decl_ext_symbols ) = self.symbols_by_owner.get(&owner) else {
@@ -103,6 +82,22 @@ impl ExtSymbolStore {
 }
 
 impl SymbolTable {
+
+    /// Unregisters `key` as owner and target before its deletion, returns the variables to remove
+    pub(super) fn remove_all_ext_symbols(&mut self, key: SymbolKey) -> Vec<VariableKey> {
+        let mut orphaned = self.ext_symbols.remove_owned(key);
+        // key as target: only the owners listed for it in owners_by_target have it in symbols_by_owner
+        let owners_by_name = self.ext_symbols.owners_by_target.remove(&key).unwrap_or_default();
+        let owners: Vec<SymbolKey> = owners_by_name.into_values().flat_map(|mut owners| owners.drain_valid(self)).collect();
+        for owner in owners {
+            if let Some(named) = self.ext_symbols.symbols_by_owner.get_mut(&owner).and_then(|decl| decl.remove(&key)) {
+                for sections in named.into_values() {
+                    orphaned.extend(sections.into_values().flatten());
+                }
+            }
+        }
+        orphaned
+    }
 
     pub fn get_ext_symbol(&self, target: SymbolKey, name: &str) -> Vec<VariableKey> {
         let Some(ext_symbols) = self.ext_symbols.owners_by_target.get(&target) else {
