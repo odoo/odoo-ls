@@ -3,7 +3,7 @@ use std::{collections::VecDeque, path::Path, sync::atomic::Ordering};
 use lsp_types::MessageType;
 use tracing::{error, info, trace, warn};
 
-use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, model::Model, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, storage::FileSystemSymbolParent, symbol_keys::{BuildableSymbolKey, KeyValidator, SourceFileKey, SymbolKey}, symbol_table_impl::CreateError}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::SessionInfo, utils::{HashMap, HashSet}};
+use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, model::Model, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, storage::FileSystemSymbolParent, symbol_keys::{BuildableSymbolKey, KeyValidator, SourceFileKey, SymbolKey}, symbol_table_impl::{CreateError, MemberCache}}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::SessionInfo, utils::{HashMap, HashSet}};
 
 mod pending_invalidations;
 use pending_invalidations::PendingInvalidations;
@@ -207,6 +207,8 @@ impl BuildScheduler {
             return;
         }
         if step <= BuildSteps::ARCH_EVAL {
+            // cached members may be ext symbols of `symbol`
+            MemberCache::clear(session);
             session.st_mut().remove_ext_symbols(symbol.into());
         }
         session.st_mut().reset_build_status(symbol.into(), step, BuildStatus::PENDING);
@@ -275,6 +277,8 @@ impl BuildScheduler {
                 continue; // already reset: its ext symbols are already removed
             }
             // the ext symbols injected by the function are created again by its ARCH_EVAL
+            // (and cached members may be some of them, or depend on its evaluations)
+            MemberCache::clear(session);
             session.st_mut().remove_ext_symbols(func_key.into());
             session.st_mut()[func_key].evaluations.clear();
             session.st_mut().reset_build_status(func_key.into(), BuildSteps::ARCH_EVAL, BuildStatus::PENDING);
