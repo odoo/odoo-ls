@@ -170,22 +170,26 @@ struct ModelClassInfo {
     inherit: Vec<OYarn>,
     /// Names of the models of `_inherits`
     inherits: Vec<OYarn>,
+    /// True if the class declares the model instead of extending it (see [`Model::get_main_symbols`])
+    is_main: bool,
 }
 
 impl ModelClassInfo {
     fn new(symbol_table: &SymbolTable, class_key: ClassKey) -> Self {
         let module = symbol_table.find_module(class_key).map(|module| (module, symbol_table[module].dir_name.clone()));
-        let (inherit, inherits) = match &symbol_table[class_key]._model {
+        let (inherit, inherits, is_main) = match &symbol_table[class_key]._model {
             Some(model_data) => (
                 model_data.inherit.clone(),
                 model_data.inherits.iter().map(|(model_name, _field)| model_name.clone()).collect(),
+                !model_data.inherit.contains(&model_data.name),
             ),
-            None => (vec![], vec![]),
+            None => (vec![], vec![], false),
         };
         Self {
             module,
             inherit,
             inherits,
+            is_main,
         }
     }
 
@@ -331,15 +335,10 @@ impl Model {
 
     pub fn get_main_symbols(&self, session: &SessionInfo, from_module: Option<ModuleKey>) -> impl Iterator<Item = ModelSymbolKey> {
         let st = &session.sync_odoo.symbol_table;
-        let main_symbols = self
-            .get_all_symbols(st)
-            .filter(|key| match key {
-                ModelSymbolKey::Class(class_key) => {
-                    let model = st[*class_key]._model.as_ref().unwrap();
-                    !model.inherit.contains(&model.name)
-                }
-                ModelSymbolKey::XmlRecord(_) => true,
-            })
+        let main_symbols = self.classes.iter_valid(st)
+            .filter(|(_, model_class)| model_class.is_main)
+            .map(|(class_key, _)| ModelSymbolKey::from(class_key))
+            .chain(self.xml_symbols.iter_valid(st).map(ModelSymbolKey::from))
             .sorted(); // Sort to get Classes first
         Self::filter_by_module(main_symbols, st, from_module)
     }
@@ -455,6 +454,9 @@ impl Model {
     }
 }
 
+/// Classes of a model, with their module, returned by [`ModelClassesWalker::next_model`]
+pub type ClassesWithModule = Vec<(ClassKey, Option<ModuleKey>)>;
+
 /// Lazily browses the classes of a model, one model at a time: first the classes of the model and of all the models
 /// it inherits from with `_inherit`, then the classes of the models delegated with `_inherits`,
 /// whether `_inherits` is declared by the model, by a model it inherits from (ex: a mixin), or by an `_inherits` model itself.
@@ -475,10 +477,10 @@ impl ModelClassesWalker {
         }
     }
 
-    /// Returns the classes of the next model, and whether this model is reached through `_inherits`
+    /// Returns the classes of the next model with their module, and whether this model is reached through `_inherits`
     /// (in which case only its fields are visible).
     /// Models reached with `_inherit` are always returned before the ones reached through `_inherits`.
-    pub fn next_model(&mut self, session: &SessionInfo, from_module: Option<ModuleKey>) -> Option<(Vec<ClassKey>, bool)> {
+    pub fn next_model(&mut self, session: &SessionInfo, from_module: Option<ModuleKey>) -> Option<(ClassesWithModule, bool)> {
         let st = &session.sync_odoo.symbol_table;
         let model_mgr = &session.sync_odoo.model_mgr;
         // visited is checked on pop, so that a model reached with both `_inherit` and `_inherits` is kept in the `_inherit` part
@@ -499,7 +501,7 @@ impl ModelClassesWalker {
             if !model_class.is_visible_from(st, from_module) {
                 continue;
             }
-            classes.push(class_key);
+            classes.push((class_key, model_class.module.as_ref().map(|(module, _)| *module)));
             // a model that is not in the model manager has no class, so there is nothing to browse there
             for inherit_name in model_class.inherit.iter() {
                 if let Some(inherit_key) = model_mgr.get_model_key(inherit_name)

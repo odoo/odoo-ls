@@ -1652,7 +1652,7 @@ impl SymbolTable {
                     while let Some((model_classes, through_inherits)) = walker.next_model(session, from_module) {
                         //only fields are visible on inherits, not methods
                         let only_fields = only_fields || through_inherits;
-                        for model_class_key in model_classes {
+                        for (model_class_key, _) in model_classes {
                             if class_key == model_class_key {
                                 continue;
                             }
@@ -2116,12 +2116,11 @@ impl SymbolTable {
             if let Some(model) = model {
                 let mut walker = ModelClassesWalker::new(model);
                 while let Some((model_symbols, through_inherits)) = walker.next_model(session, from_module) {
-                    for model_symbol in model_symbols {
+                    for (model_symbol, member_from_module) in model_symbols {
                         if target == model_symbol || search.visited_classes.contains(&model_symbol) {
                             continue;
                         }
                         search.visited_classes.insert(model_symbol);
-                        let member_from_module = session.st().find_module(model_symbol);
                         //only fields are visible on inherits, not methods
                         let only_fields = only_fields || through_inherits;
                         let (attributs, att_diagnostic) = Self::get_member_symbol_helper(session, model_symbol.into(), name, member_from_module, true, only_fields, only_methods, all, false, search);
