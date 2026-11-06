@@ -199,7 +199,13 @@ impl BuildScheduler {
     /// again before its validation, and the ext symbols it injected if its ARCH_EVAL is reset, as it injects
     /// them again.
     fn reset(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps) {
-        Self::invalidate_sub_functions(session, symbol);
+        let already_queued = session.st().build_status(symbol.into(), step) == BuildStatus::PENDING
+            && Self::is_queued(session, symbol);
+        let functions_reset = Self::invalidate_sub_functions(session, symbol);
+        if already_queued && !functions_reset {
+            // already waiting for `step` with the same functions to build: nothing to reset or queue again
+            return;
+        }
         if step <= BuildSteps::ARCH_EVAL {
             session.st_mut().remove_ext_symbols(symbol.into());
         }
@@ -254,19 +260,28 @@ impl BuildScheduler {
     /// again by the function queues once `target` is queued for its validation.
     /// Applied right away (unless held, see `hold_sub_functions_invalidations`): it must not be called while
     /// something is being built, see [`Self::invalidate`].
-    pub fn invalidate_sub_functions(session: &mut SessionInfo, target: SourceFileKey) {
+    /// Returns true if a function has been reset now (and so may have to be queued again). Always false if
+    /// the invalidation is held.
+    pub fn invalidate_sub_functions(session: &mut SessionInfo, target: SourceFileKey) -> bool {
         let pending = &mut bs!(session).pending_invalidations;
         if pending.are_sub_functions_held() {
             pending.request_sub_functions_invalidation(target);
-            return;
+            return false;
         }
+        let mut reset = false;
         for func_key in session.st().iter_inner_functions(target.into()) {
+            if session.st()[func_key].evaluations.is_empty()
+            && session.st().build_status(func_key.into(), BuildSteps::ARCH_EVAL) == BuildStatus::PENDING {
+                continue; // already reset: its ext symbols are already removed
+            }
             // the ext symbols injected by the function are created again by its ARCH_EVAL
             session.st_mut().remove_ext_symbols(func_key.into());
             session.st_mut()[func_key].evaluations.clear();
             session.st_mut().reset_build_status(func_key.into(), BuildSteps::ARCH_EVAL, BuildStatus::PENDING);
+            reset = true;
         }
         Self::queue_functions(session, target);
+        reset
     }
 
     /// Build one item from the build queues: ARCH first, then ARCH_EVAL. Only if `validation` is `true`, the
@@ -409,6 +424,17 @@ impl BuildScheduler {
                 bs!(session).rebuild_validation.insert(symbol);
                 Self::queue_functions(session, symbol);
             }
+        }
+    }
+
+    /// Returns true if `symbol` is in the queue of its current build step
+    /// Do not pass a function
+    pub fn is_queued(session: &SessionInfo, symbol: impl Into<BuildableSymbolKey>) -> bool {
+        let symbol = symbol.into();
+        match session.st().get_current_build_step(symbol) {
+            BuildSteps::ARCH => bs!(session).rebuild_arch.contains(&symbol),
+            BuildSteps::ARCH_EVAL => bs!(session).rebuild_arch_eval.contains(&symbol),
+            BuildSteps::VALIDATION => bs!(session).rebuild_validation.contains(&symbol),
         }
     }
 
