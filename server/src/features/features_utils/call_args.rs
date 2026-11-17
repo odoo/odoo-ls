@@ -15,6 +15,7 @@ use crate::threads::SessionInfo;
 use super::api_decorators::{classify_api_decorator, find_decorator_arg_symbols};
 use super::field_params::resolve_field_param;
 use super::field_paths;
+use super::model_members;
 use super::order;
 use super::special_args::SpecialArg;
 use super::string_resolution::{SegmentPick, StringResolution, StringResolutionLookup};
@@ -196,6 +197,16 @@ fn resolve_string_argument(
             resolve_field_param(session, scope, from_module, string, call_expr, field_param, pick)
                 .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue)
         },
+        SpecialArg::RecordValuesList | SpecialArg::RecordValues => model_called_on(session, callable)
+            .and_then(|model| {
+                StringResolution::from_members(
+                    model_members::find_fields(session, model, from_module, string.value.to_str())
+                        .into_iter()
+                        .map(|symbol| (symbol, string.range))
+                        .collect()
+                )
+            })
+            .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue),
         SpecialArg::XmlId(_) => string_resolution::find_xml_id(session, file_symbol, string.value.to_str())
             .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue),
     }
