@@ -1534,11 +1534,8 @@ impl SymbolTable {
             let next_ref_weak_instance = next_ref_weak.instance;
             match sym_key {
                 SymbolKey::Variable(v) => {
-                    // let sym = sym_key.borrow();
-                    // let var = sym.as_variable();
                     let var = &session.st()[v];
                     if (stop_on_type && matches!(next_ref_weak.is_instance(), Some(false)) && !var.is_import_variable) ||
-                        (stop_on_value && var.evaluations.len() == 1 && var.evaluations[0].value.is_some()) ||
                         (max_scope.is_some() && !session.st().has_in_parents(sym_key, max_scope.unwrap(), true)) {
                         // current evaluation is final
                         results.push(current_eval);
@@ -1554,6 +1551,12 @@ impl SymbolTable {
                         if let Some(file_symbol) = session.st().get_file(sym_key) {
                             BuildScheduler::build_now(session, file_symbol, BuildSteps::ARCH_EVAL);
                         }
+                    }
+                    // The value is only known once the file is evaluated
+                    let var = &session.st()[v];
+                    if stop_on_value && var.evaluations.len() == 1 && var.evaluations[0].value.is_some() {
+                        results.push(current_eval);
+                        continue;
                     }
                     let next_sym_refs = Self::next_refs_variable(session, v, context, &next_ref_weak.context);
                     if next_sym_refs.is_empty() {
