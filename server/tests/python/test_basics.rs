@@ -47,9 +47,9 @@ fn test_assigns() {
     assert!(st.evaluations(a[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(a[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(a[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::CONSTANT(c) if matches!(c.as_ref(), Expr::NumberLiteral(_))));
-    assert!(st.evaluations(a[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().is_number_literal_expr());
-    assert!(st.evaluations(a[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().as_number_literal_expr().unwrap().value.is_int());
-    assert!(st.evaluations(a[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 5);
+    assert!(st.evaluations(a[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().is_number_literal_expr());
+    assert!(st.evaluations(a[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().as_number_literal_expr().unwrap().value.is_int());
+    assert!(st.evaluations(a[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 5);
 
     let b = session.sync_odoo.get_symbol(path.as_str(), (&[], &["b"]), u32::MAX);
     assert!(b.len() == 1);
@@ -57,8 +57,8 @@ fn test_assigns() {
     assert!(st.evaluations(b[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(b[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(b[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::CONSTANT(c) if matches!(c.as_ref(), Expr::StringLiteral(_))));
-    assert!(st.evaluations(b[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().is_string_literal_expr());
-    assert!(st.evaluations(b[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().as_string_literal_expr().unwrap().value.to_str() == "test");
+    assert!(st.evaluations(b[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().is_string_literal_expr());
+    assert!(st.evaluations(b[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().as_string_literal_expr().unwrap().value.to_str() == "test");
 
     let c = session.sync_odoo.get_symbol(path.as_str(), (&[], &["c"]), u32::MAX);
     assert!(c.len() == 1);
@@ -66,9 +66,9 @@ fn test_assigns() {
     assert!(st.evaluations(c[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(c[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(c[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::CONSTANT(c) if matches!(c.as_ref(), Expr::NumberLiteral(_))));
-    assert!(st.evaluations(c[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().is_number_literal_expr());
-    assert!(st.evaluations(c[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().as_number_literal_expr().unwrap().value.is_float());
-    assert!(st.evaluations(c[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().as_number_literal_expr().unwrap().value.as_float().unwrap() == &6.66);
+    assert!(st.evaluations(c[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().is_number_literal_expr());
+    assert!(st.evaluations(c[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().as_number_literal_expr().unwrap().value.is_float());
+    assert!(st.evaluations(c[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().as_number_literal_expr().unwrap().value.as_float().unwrap() == &6.66);
 
     let d = session.sync_odoo.get_symbol(path.as_str(), (&[], &["d"]), u32::MAX);
     assert!(d.len() == 1);
@@ -76,8 +76,8 @@ fn test_assigns() {
     assert!(st.evaluations(d[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(d[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(d[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::CONSTANT(c) if matches!(c.as_ref(), Expr::BooleanLiteral(_))));
-    assert!(st.evaluations(d[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().is_boolean_literal_expr());
-    assert!(st.evaluations(d[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().as_boolean_literal_expr().unwrap().value);
+    assert!(st.evaluations(d[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().is_boolean_literal_expr());
+    assert!(st.evaluations(d[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().as_boolean_literal_expr().unwrap().value);
 
     let e = session.sync_odoo.get_symbol(path.as_str(), (&[], &["e"]), u32::MAX);
     assert!(e.len() == 1);
@@ -85,8 +85,8 @@ fn test_assigns() {
     assert!(st.evaluations(e[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(e[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(e[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::CONSTANT(c) if matches!(c.as_ref(), Expr::BooleanLiteral(_))));
-    assert!(st.evaluations(e[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().is_boolean_literal_expr());
-    assert!(!st.evaluations(e[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().as_boolean_literal_expr().unwrap().value);
+    assert!(st.evaluations(e[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().is_boolean_literal_expr());
+    assert!(!st.evaluations(e[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().as_boolean_literal_expr().unwrap().value);
 
     let f = session.sync_odoo.get_symbol(path.as_str(), (&[], &["f"]), u32::MAX);
     assert!(f.len() == 1);
@@ -94,7 +94,7 @@ fn test_assigns() {
     assert!(st.evaluations(f[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(f[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(f[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::CONSTANT(c) if matches!(c.as_ref(), Expr::NoneLiteral(_))));
-    assert!(st.evaluations(f[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().is_none_literal_expr());
+    assert!(st.evaluations(f[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_constant().unwrap().is_none_literal_expr());
 
     let g = session.sync_odoo.get_symbol(path.as_str(), (&[], &["g"]), u32::MAX);
     assert!(g.len() == 1);
@@ -102,13 +102,13 @@ fn test_assigns() {
     assert!(st.evaluations(g[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::LIST(_)));
-    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().len() == 3);
-    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list()[0].is_number_literal_expr());
-    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list()[0].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 1);
-    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list()[1].is_number_literal_expr());
-    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list()[1].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 2);
-    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list()[2].is_number_literal_expr());
-    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list()[2].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 3);
+    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().unwrap().len() == 3);
+    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().unwrap()[0].is_number_literal_expr());
+    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().unwrap()[0].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 1);
+    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().unwrap()[1].is_number_literal_expr());
+    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().unwrap()[1].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 2);
+    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().unwrap()[2].is_number_literal_expr());
+    assert!(st.evaluations(g[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_list().unwrap()[2].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 3);
 
     let h = session.sync_odoo.get_symbol(path.as_str(), (&[], &["h"]), u32::MAX);
     assert!(h.len() == 1);
@@ -116,13 +116,13 @@ fn test_assigns() {
     assert!(st.evaluations(h[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::TUPLE(_)));
-    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().len() == 3);
-    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple()[0].is_number_literal_expr());
-    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple()[0].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 1);
-    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple()[1].is_number_literal_expr());
-    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple()[1].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 2);
-    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple()[2].is_number_literal_expr());
-    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple()[2].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 3);
+    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().unwrap().len() == 3);
+    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().unwrap()[0].is_number_literal_expr());
+    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().unwrap()[0].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 1);
+    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().unwrap()[1].is_number_literal_expr());
+    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().unwrap()[1].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 2);
+    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().unwrap()[2].is_number_literal_expr());
+    assert!(st.evaluations(h[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_tuple().unwrap()[2].as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 3);
 
     let i = session.sync_odoo.get_symbol(path.as_str(), (&[], &["i"]), u32::MAX);
     assert!(i.len() == 1);
@@ -130,15 +130,15 @@ fn test_assigns() {
     assert!(st.evaluations(i[0]).as_ref().unwrap().len() == 1);
     assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.is_some());
     assert!(matches!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap(), EvaluationValue::DICT(_)));
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().len() == 2);
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[0].0.is_string_literal_expr());
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[0].0.as_string_literal_expr().unwrap().value.to_str() == "a");
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[0].1.is_number_literal_expr());
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[0].1.as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 1);
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[1].0.is_string_literal_expr());
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[1].0.as_string_literal_expr().unwrap().value.to_str() == "b");
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[1].1.is_number_literal_expr());
-    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict()[1].1.as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 2);
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap().len() == 2);
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[0].0.is_string_literal_expr());
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[0].0.as_string_literal_expr().unwrap().value.to_str() == "a");
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[0].1.is_number_literal_expr());
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[0].1.as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 1);
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[1].0.is_string_literal_expr());
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[1].0.as_string_literal_expr().unwrap().value.to_str() == "b");
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[1].1.is_number_literal_expr());
+    assert!(st.evaluations(i[0]).as_ref().unwrap()[0].value.as_ref().unwrap().as_dict().unwrap()[1].1.as_number_literal_expr().unwrap().value.as_int().unwrap().as_i32().unwrap() == 2);
 
     let j = session.sync_odoo.get_symbol(path.as_str(), (&[], &["j"]), u32::MAX);
     assert!(j.len() == 1);
@@ -330,7 +330,7 @@ fn test_sections() {
             assert_eq!(eval.len(), 1);  // Check that each symbol has one evaluation
             let value = eval[0].value.as_ref().unwrap();
             assert!(matches!(value, EvaluationValue::CONSTANT(c) if matches!(c.as_ref(), Expr::NumberLiteral(_)))); // Check that the evaluation is a num literal
-            let number = value.as_constant().as_number_literal_expr().unwrap().value.as_int().unwrap();
+            let number = value.as_constant().unwrap().as_number_literal_expr().unwrap().value.as_int().unwrap();
             number.as_i32().unwrap()
         })
         .collect::<HashSet<_>>(), values); // Check evaluation values
