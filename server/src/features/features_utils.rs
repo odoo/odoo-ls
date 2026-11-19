@@ -347,7 +347,7 @@ impl FeaturesUtils {
             if session.st()[func_arg_sym].name == "inverse_name"
                 && callable_sym.typ() == SymType::CLASS
                 && SymbolTable::is_specific_field_class(session, callable_sym, &["One2many"]) {
-                let Some(value) = Evaluation::expr_to_str(session, arg_expr, scope, &call_expr.range().end(), false, &mut vec![]).0 else {
+                let Some(value) = Evaluation::expr_to_str(session, arg_expr, scope, &call_expr.range().end(), false, &mut vec![]) else {
                     continue;
                 };
                 arg_symbols.extend(
