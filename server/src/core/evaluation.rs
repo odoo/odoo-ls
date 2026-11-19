@@ -35,18 +35,18 @@ pub enum EvaluationValue {
 }
 
 impl EvaluationValue {
-    pub fn as_any(&self) -> bool {
+    pub fn is_any(&self) -> bool {
         matches!(self, EvaluationValue::ANY())
     }
 
-    pub fn as_constant(&self) -> &ruff_python_ast::Expr {
+    pub fn as_constant(&self) -> Option<&ruff_python_ast::Expr> {
         match self {
-            EvaluationValue::CONSTANT(e) => e,
-            _ => panic!("Not a constant")
+            EvaluationValue::CONSTANT(e) => Some(e),
+            _ => None,
         }
     }
 
-    /// Returns the inner string literal if this is a `CONSTANT(Expr::StringLiteral(_))`.
+    /// Returns the borrowed inner string literal if this is a `CONSTANT(Expr::StringLiteral(_))`.
     pub fn as_string_literal(&self) -> Option<&ruff_python_ast::ExprStringLiteral> {
         match self {
             EvaluationValue::CONSTANT(e) => match e.as_ref() {
@@ -57,35 +57,56 @@ impl EvaluationValue {
         }
     }
 
-    /// Returns the boolean value if this is a `CONSTANT(Expr::BooleanLiteral(_))`.
-    pub fn as_bool_literal(&self) -> Option<bool> {
+    /// Returns the owned inner string literal expressionif this is a `CONSTANT(Expr::StringLiteral(_))`.
+    pub fn string_literal(self) -> Option<ruff_python_ast::ExprStringLiteral> {
         match self {
-            EvaluationValue::CONSTANT(e) => match e.as_ref() {
-                Expr::BooleanLiteral(b) => Some(b.value),
+            EvaluationValue::CONSTANT(e) => match *e {
+                Expr::StringLiteral(s) => Some(s),
                 _ => None,
             },
             _ => None,
         }
     }
 
-    pub fn as_dict(&self) -> &[(ruff_python_ast::Expr, ruff_python_ast::Expr)] {
+    /// Returns the borrowed boolean literal expression if this is a `CONSTANT(Expr::BooleanLiteral(_))`.
+    pub fn as_bool_literal(&self) -> Option<&ruff_python_ast::ExprBooleanLiteral> {
         match self {
-            EvaluationValue::DICT(d) => d,
-            _ => panic!("Not a dict")
+            EvaluationValue::CONSTANT(e) => match e.as_ref() {
+                Expr::BooleanLiteral(b) => Some(b),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    /// Returns the owned boolean literal expression if this is a `CONSTANT(Expr::BooleanLiteral(_))`.
+    pub fn bool_literal(self) -> Option<ruff_python_ast::ExprBooleanLiteral> {
+        match self {
+            EvaluationValue::CONSTANT(e) => match *e {
+                Expr::BooleanLiteral(b) => Some(b),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
-    pub fn as_list(&self) -> &[ruff_python_ast::Expr] {
+    pub fn as_dict(&self) -> Option<&[(ruff_python_ast::Expr, ruff_python_ast::Expr)]> {
         match self {
-            EvaluationValue::LIST(l) => l,
-            _ => panic!("Not a list")
+            EvaluationValue::DICT(d) => Some(d),
+            _ => None,
         }
     }
 
-    pub fn as_tuple(&self) -> &[ruff_python_ast::Expr] {
+    pub fn as_list(&self) -> Option<&[ruff_python_ast::Expr]> {
         match self {
-            EvaluationValue::TUPLE(t) => t,
-            _ => panic!("Not a tuple")
+            EvaluationValue::LIST(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn as_tuple(&self) -> Option<&[ruff_python_ast::Expr]> {
+        match self {
+            EvaluationValue::TUPLE(t) => Some(t),
+            _ => None
         }
     }
 }

@@ -213,13 +213,13 @@ impl PythonOdooBuilder {
         }
         let auto = PythonOdooBuilder::_get_attribute(session, symbol, "_auto", diagnostics);
         if let Some(b) = auto.as_ref().and_then(EvaluationValue::as_bool_literal) {
-            session.st_mut()[symbol]._model.as_mut().unwrap().auto = b;
+            session.st_mut()[symbol]._model.as_mut().unwrap().auto = b.value;
         } else {
             session.st_mut()[symbol]._model.as_mut().unwrap().auto = false;
         }
         let log_access = PythonOdooBuilder::_get_attribute(session, symbol, "_log_access", diagnostics);
         if let Some(b) = log_access.as_ref().and_then(EvaluationValue::as_bool_literal) {
-            session.st_mut()[symbol]._model.as_mut().unwrap().log_access = b;
+            session.st_mut()[symbol]._model.as_mut().unwrap().log_access = b.value;
         } else {
             session.st_mut()[symbol]._model.as_mut().unwrap().log_access = session.st()[symbol]._model.as_ref().unwrap().auto;
         }
@@ -237,13 +237,13 @@ impl PythonOdooBuilder {
         }
         let is_abstract = PythonOdooBuilder::_get_attribute(session, symbol, "_abstract", diagnostics);
         if let Some(b) = is_abstract.as_ref().and_then(EvaluationValue::as_bool_literal) {
-            session.st_mut()[symbol]._model.as_mut().unwrap().is_abstract = b;
+            session.st_mut()[symbol]._model.as_mut().unwrap().is_abstract = b.value;
         } else {
             session.st_mut()[symbol]._model.as_mut().unwrap().is_abstract = true;
         }
         let transient = PythonOdooBuilder::_get_attribute(session, symbol, "_transient", diagnostics);
         if let Some(b) = transient.as_ref().and_then(EvaluationValue::as_bool_literal) {
-            session.st_mut()[symbol]._model.as_mut().unwrap().transient = b;
+            session.st_mut()[symbol]._model.as_mut().unwrap().transient = b.value;
         } else {
             session.st_mut()[symbol]._model.as_mut().unwrap().transient = false;
         }
@@ -256,7 +256,7 @@ impl PythonOdooBuilder {
         }
         let _check_company_auto = PythonOdooBuilder::_get_attribute(session, symbol, "_check_company_auto", diagnostics);
         if let Some(b) = _check_company_auto.as_ref().and_then(EvaluationValue::as_bool_literal) {
-            session.st_mut()[symbol]._model.as_mut().unwrap().check_company_auto = b;
+            session.st_mut()[symbol]._model.as_mut().unwrap().check_company_auto = b.value;
         } else {
             session.st_mut()[symbol]._model.as_mut().unwrap().check_company_auto = false;
         }
@@ -268,7 +268,7 @@ impl PythonOdooBuilder {
         }
         let parent_store = PythonOdooBuilder::_get_attribute(session, symbol, "_parent_store", diagnostics);
         if let Some(b) = parent_store.as_ref().and_then(EvaluationValue::as_bool_literal) {
-            session.st_mut()[symbol]._model.as_mut().unwrap().parent_store = b;
+            session.st_mut()[symbol]._model.as_mut().unwrap().parent_store = b.value;
         } else {
             session.st_mut()[symbol]._model.as_mut().unwrap().parent_store = false;
         }
@@ -369,7 +369,7 @@ impl PythonOdooBuilder {
             // Read all boolean values, ignore non-boolean-value evaluations, as they can be dynamic or type annotations
             let register_evals_values: Vec<_> = register_evals.iter().filter_map(
                 |eval|
-                    eval.follow_ref_and_get_value(session, None, diagnostics)?.as_bool_literal()
+                    eval.follow_ref_and_get_value(session, None, diagnostics)?.as_bool_literal().map(|b| b.value)
             ).collect();
             // If we have exactly *one* False value evaluation, we consider _register = False, thus it is an abstract model
             if register_evals_values == [false] {
