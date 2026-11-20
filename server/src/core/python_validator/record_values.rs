@@ -28,16 +28,18 @@ pub(crate) fn validate_record_values_arg(
                 continue;
             };
 
-            let is_empty = SymbolTable::get_member_symbol(
-                session,
-                model.into(),
-                field_name.value.to_str(),
-                from_module,
-                MemberFlag::OnlyFields
-            )
-            .0
-            .is_empty();
-            if is_empty {
+            let find_fields = |session: &mut SessionInfo<'_>, all| {
+                SymbolTable::get_member_symbol(
+                    session,
+                    model.into(),
+                    field_name.value.to_str(),
+                    from_module,
+                    MemberFlag::OnlyFields | if all { MemberFlag::All } else { MemberFlag::empty() }
+                )
+                .0
+            };
+            let fields = find_fields(session, false);
+            if fields.is_empty() {
                 diagnostics.extend(create_diag(
                     session,
                     DiagnosticCode::OLS03014,
@@ -46,14 +48,17 @@ pub(crate) fn validate_record_values_arg(
                 ));
                 continue;
             }
-            // A string value of a Selection field must be one of its values, when they're all known
-            if let Expr::StringLiteral(value) = &item.value
-                && let Some(selection) = MergedSelection::from_model_field(
-                    session,
-                    model,
-                    field_name.value.to_str(),
-                    from_module,
-                )
+            // A string value of a Selection field must be one of its values, when they're all known.
+            // A declaration that isn't a Selection field leaves them unknown, so every declaration is
+            // only needed when the first one is a Selection field.
+            let Some(value) = item.value.as_string_literal_expr() else {
+                continue;
+            };
+            if MergedSelection::from_fields(session, &fields, from_module).is_none() {
+                continue;
+            }
+            let fields = find_fields(session, true);
+            if let Some(selection) = MergedSelection::from_fields(session, &fields, from_module)
                 && selection.complete
                 && !selection.contains(value.value.to_str())
             {
