@@ -90,6 +90,12 @@ pub fn test_xml_fields_diagnostics(mut session: SessionInfo) {
     // Look for OLS03303 diagnostic on py_test_model.py
     let doc_diags = common::get_diagnostics_test_comments(&mut session, &file_paths[&TestDataFiles::PyTestModel]);
     common::verify_diagnostics_against_doc(&diagnostics[&TestDataFiles::PyTestModel], &doc_diags);
+
+    // More values of a selection field defined in XML can come from other records, so a value isn't checked
+    let py_test_model = common::Fixture::open(&mut session, &file_paths[&TestDataFiles::PyTestModel]);
+    let x_state_line = py_test_model.find_line(r#"{"x_state": "unknown_state"}"#);
+    let x_state_diags = common::diag_on_line(&diagnostics[&TestDataFiles::PyTestModel], x_state_line);
+    assert!(x_state_diags.is_empty(), "Expected no diagnostic on the value of x_state, but found: {:?}", x_state_diags);
 }
 
 pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
@@ -273,6 +279,16 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     );
 
     // ---------- Completion checks ----------
+    // 0) The values of a selection field defined in XML, given by its `selection` field
+    let py_file = common::Fixture::open(&mut session, &py_file_str);
+    let before_cursor = r#"write({"x_state": ""#;
+    let selection_labels = py_file.completion_labels(&mut session, py_file.position_after(py_file.find_line(before_cursor), before_cursor));
+    assert!(
+        ["draft", "done"].iter().all(|value| selection_labels.iter().any(|label| label == value)),
+        "Completion of the value of x_state should include draft and done; got: {:?}",
+        selection_labels
+    );
+
     // 1) Completion for model names when prefix is x_
     let py_source_model_prefix = py_test_source("x_", "x_other_model.x_name");
     simulate_file_change(&mut session, &py_file_str, &py_source_model_prefix, 2);

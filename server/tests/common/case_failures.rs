@@ -1,13 +1,14 @@
 use std::path::PathBuf;
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
+use odoo_ls_server::core::diagnostics::{DIAGNOSTIC_INFOS, DiagnosticCode, DiagnosticSetting};
 use odoo_ls_server::{threads::SessionInfo, utils::PathSanitizer};
 
 use super::{diag_on_line, get_diagnostics_for_path};
 
 /// Returns the failures of `cases` in `file` of `module_for_diagnostics/models`.
 /// Each case is a statement as written, found by its line, then the expected code and the text it
-/// points at if invalid, as the only Error of that line.
+/// points at if invalid, as the only diagnostic of that line, with the code's default severity.
 pub fn case_failures(
     session: &mut SessionInfo,
     file: &str,
@@ -36,7 +37,7 @@ pub fn case_failures(
             None => found.is_empty(),
             Some((code, pointed)) => matches!(found.as_slice(), [diagnostic]
                 if matches!(&diagnostic.code, Some(NumberOrString::String(c)) if c == code)
-                && diagnostic.severity == Some(DiagnosticSeverity::ERROR)
+                && diagnostic.severity == default_severity(code)
                 && pointed_text(diagnostic, text) == Some(pointed)),
         };
         if !as_expected {
@@ -48,6 +49,18 @@ pub fn case_failures(
         }
     }
     failures
+}
+
+/// The severity `code` has by default.
+fn default_severity(code: &str) -> Option<DiagnosticSeverity> {
+    let code = code.parse::<DiagnosticCode>().ok()?;
+    match DIAGNOSTIC_INFOS[&code].default_setting {
+        DiagnosticSetting::Error => Some(DiagnosticSeverity::ERROR),
+        DiagnosticSetting::Warning => Some(DiagnosticSeverity::WARNING),
+        DiagnosticSetting::Info => Some(DiagnosticSeverity::INFORMATION),
+        DiagnosticSetting::Hint => Some(DiagnosticSeverity::HINT),
+        DiagnosticSetting::Disabled => None,
+    }
 }
 
 fn pointed_text<'a>(diagnostic: &Diagnostic, line: &'a str) -> Option<&'a str> {

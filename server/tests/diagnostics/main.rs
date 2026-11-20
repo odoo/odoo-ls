@@ -23,6 +23,7 @@ pub mod ols03011_search_methods;
 pub mod ols03014_record_values;
 pub mod ols03028;
 pub mod ols03029;
+pub mod ols03030_selection_values;
 pub mod ols03301;
 pub mod ols03302;
 pub mod ols04000_1_to_20;
@@ -61,6 +62,7 @@ use crate::{
     ols03025_to_27::test_ols03025_to_27_access_operator,
     ols03028::test_ols03028_indirect_method_inheritance,
     ols03029::{test_ols03029_model_order, test_ols03029_search_order},
+    ols03030_selection_values::test_ols03030_selection_values,
     ols03301::test_ols03301,
     ols03302::test_ols03302,
     ols04000_1_to_20::test_ols04001_to_20,
@@ -87,6 +89,7 @@ fn test_diagnostics_with_odoo() {
         &test_ols03028_indirect_method_inheritance,
         &test_ols03029_model_order,
         &test_ols03029_search_order,
+        &test_ols03030_selection_values,
         &test_ols03301,
         &test_ols03302,
         &test_ols04001_to_20,
