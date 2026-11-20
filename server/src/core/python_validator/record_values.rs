@@ -29,7 +29,9 @@ pub(crate) fn validate_record_values_arg(
                 continue;
             };
 
-            let is_empty = SymbolTable::get_member_symbol(
+            let string_value = item.value.as_string_literal_expr();
+            // Every declaration of the field when its values are checked, the first one otherwise
+            let fields = SymbolTable::get_member_symbol(
                 session,
                 model.into(),
                 field_name.value.to_str(),
@@ -37,12 +39,11 @@ pub(crate) fn validate_record_values_arg(
                 false,
                 true,
                 false,
-                false,
+                string_value.is_some(),
                 false,
             )
-            .0
-            .is_empty();
-            if is_empty
+            .0;
+            if fields.is_empty()
                 && let Some(diagnostic_base) =
                     create_diagnostic(session, DiagnosticCode::OLS03014, &[])
             {
@@ -53,13 +54,8 @@ pub(crate) fn validate_record_values_arg(
                 continue;
             }
             // A string value of a Selection field must be one of its values, when they're all known
-            if let Expr::StringLiteral(value) = &item.value
-                && let Some(selection) = MergedSelection::from_model_field(
-                    session,
-                    model,
-                    field_name.value.to_str(),
-                    from_module,
-                )
+            if let Some(value) = string_value
+                && let Some(selection) = MergedSelection::from_fields(session, &fields, from_module)
                 && selection.complete
                 && !selection.contains(value.value.to_str())
                 && let Some(diagnostic_base) = create_diagnostic(
