@@ -1257,6 +1257,22 @@ impl PythonArchEvalHooks {
                 context.insert(key, ContextValue::SELECTION(values));
             }
         }
+        if let Some(default) = parameters.find_keyword("default")
+            && let Some(value) = Evaluation::expr_to_str(
+                session,
+                &default.value,
+                parent,
+                &parameters.range.start(),
+                false,
+                &mut vec![],
+            )
+        {
+            context.insert(ContextKey::SelectionDefault, ContextValue::STRING(value));
+            context.insert(
+                ContextKey::SelectionDefaultArgRange,
+                ContextValue::RANGE(default.value.range()),
+            );
+        }
     }
 
     fn eval_init_common(session: &mut SessionInfo, evaluation_sym: &EvaluationSymbol, maybe_context: Option<&Context>, _diagnostics: &mut Vec<Diag>, file_symbol: Option<SymbolKey>, relational: bool, one2many: bool) -> Option<EvaluationSymbolPtr>
