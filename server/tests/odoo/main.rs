@@ -13,6 +13,7 @@ mod test_instance_attributes;
 mod test_language;
 mod test_ls;
 mod test_module_lifecycle;
+mod test_object_members;
 mod test_references;
 mod test_semantic_tokens;
 mod test_start_server;
@@ -32,7 +33,7 @@ use crate::{
         test_depends_kwarg_nested_field_completion, test_domain_operator_completion,
         test_ext_symbols_completion, test_import_completion_with_normalized_name, test_init_storage_kwarg_method_completion,
         test_lambda_is_not_a_member, test_list_element_completion, test_magic_field_comodel_completion,
-        test_selection_field_method_completion,
+        test_object_members_completion, test_selection_field_method_completion,
     },
     test_controller::{test_request_env_definition, test_request_env_subscript, test_request_type_hover},
     test_env_attributes::{test_env_attributes_resolve, test_env_user_through_variable_resolves},
@@ -45,6 +46,7 @@ use crate::{
     },
     test_hooks::test_search_eval_hook,
     test_instance_attributes::test_instance_attributes_definition,
+    test_object_members::test_object_members_on_model,
     test_language::{
         test_config_additional_languages_updates_diagnostics, test_language_validation,
         test_no_false_positives_from_res_lang_csv,
@@ -100,6 +102,7 @@ fn test_get_symbol() {
         &test_xml_definition,
         &test_definition,
         &test_instance_attributes_definition,
+        &test_object_members_on_model,
     ]);
 }
 
@@ -135,5 +138,6 @@ fn test_features() {
         &test_init_storage_kwarg_method_completion,
         &test_lambda_is_not_a_member,
         &test_ext_symbols_completion,
+        &test_object_members_completion,
     ]);
 }
