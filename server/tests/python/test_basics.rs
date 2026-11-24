@@ -266,25 +266,34 @@ fn test_assigns() {
     let eval = eval.unwrap();
     assert!(eval == int_type);
 
-    // Lists, tuples and dicts keep their items as long as all their leaves are literals
+    // Lists, tuples and dicts keep their items as long as all their leaves are literals.
+    // Otherwise they have no value: an empty one would claim they have no items.
     let source = std::fs::read_to_string(path.as_str()).unwrap();
-    let cases: [(&str, &str, &[&str]); 5] = [
-        ("k", "list", &[r#"("draft", "Draft")"#, r#"("done", "Done")"#]),
-        ("l", "tuple", &[r#"(1, [2, (3, "4")])"#, r#"{"a": None}"#]),
-        ("m", "dict", &[r#""a""#, "[1, 2]", "(1, 2)", r#"{"b": (True,)}"#]),
-        ("n", "list", &[]),
-        ("o", "list", &[]),
+    /// The kind of the value and the source of its items, or `None` for no value
+    type Expected<'a> = Option<(&'a str, &'a [&'a str])>;
+    let cases: [(&str, Expected<'_>); 9] = [
+        ("k", Some(("list", &[r#"("draft", "Draft")"#, r#"("done", "Done")"#]))),
+        ("l", Some(("tuple", &[r#"(1, [2, (3, "4")])"#, r#"{"a": None}"#]))),
+        ("m", Some(("dict", &[r#""a""#, "[1, 2]", "(1, 2)", r#"{"b": (True,)}"#]))),
+        ("n", None),
+        ("o", None),
+        // A dict drops the items before the non-literal one too, like lists and tuples
+        ("p", None),
+        ("q", None),
+        // Empty, but known
+        ("r", Some(("list", &[]))),
+        ("s", Some(("dict", &[]))),
     ];
-    for (name, expected_kind, expected_items) in cases {
+    for (name, expected) in cases {
         let symbol = session.sync_odoo.get_symbol(path.as_str(), (&[], &[name]), u32::MAX);
-        let value = st.evaluations(symbol[0]).unwrap()[0].value.as_ref().unwrap();
-        let (kind, items): (&str, Vec<&str>) = match value {
+        let value = st.evaluations(symbol[0]).unwrap()[0].value.as_ref().map(|value| match value {
             EvaluationValue::LIST(items) => ("list", items.iter().map(|item| &source[item.range()]).collect()),
             EvaluationValue::TUPLE(items) => ("tuple", items.iter().map(|item| &source[item.range()]).collect()),
             EvaluationValue::DICT(items) => ("dict", items.iter().flat_map(|(key, value)| [&source[key.range()], &source[value.range()]]).collect()),
             _ => ("other", vec![]),
-        };
-        assert_eq!((kind, items.as_slice()), (expected_kind, expected_items), "value of {name}");
+        });
+        let expected = expected.map(|(kind, items)| (kind, items.to_vec()));
+        assert_eq!(value, expected, "value of {name}");
     }
 }
 
