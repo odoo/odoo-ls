@@ -718,49 +718,29 @@ impl Evaluation {
             ExprOrIdent::Expr(Expr::EllipsisLiteral(expr)) => {
                 evals.push(Evaluation::new_constant(odoo, ast.expr().clone(), expr.range));
             }
-            ExprOrIdent::Expr(Expr::List(expr)) => {
-                let mut all_values = true;
-                let mut values: Vec<ruff_python_ast::Expr> = Vec::new();
-                for e in expr.elts.iter() {
-                    if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+            ExprOrIdent::Expr(list @ Expr::List(expr)) => {
+                if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+                    for e in expr.elts.iter() {
                         let (_, diags) = Evaluation::eval_from_ast(session, e, parent, max_infer, false, required_dependencies);
                         if is_in_validation {
                             diagnostics.extend(diags);
                         }
                     }
-                    if all_values && is_constant_expr(e) {
-                        values.push(e.clone());
-                    } else {
-                        values = Vec::new();
-                        all_values = false;
-                        if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                            break;
-                        }
-                    }
                 }
-                evals.push(Evaluation::new_list(session.sync_odoo, Some(values), expr.range));
+                let values = is_constant_expr(list).then(|| expr.elts.clone());
+                evals.push(Evaluation::new_list(session.sync_odoo, values, expr.range));
             },
-            ExprOrIdent::Expr(Expr::Tuple(expr)) => {
-                let mut all_values = true;
-                let mut values: Vec<ruff_python_ast::Expr> = Vec::new();
-                for e in expr.elts.iter() {
-                    if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+            ExprOrIdent::Expr(tuple @ Expr::Tuple(expr)) => {
+                if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+                    for e in expr.elts.iter() {
                         let (_, diags) = Evaluation::eval_from_ast(session, e, parent, max_infer, false, required_dependencies);
                         if is_in_validation {
                             diagnostics.extend(diags);
                         }
                     }
-                    if all_values && is_constant_expr(e) {
-                        values.push(e.clone());
-                    } else {
-                        values = Vec::new();
-                        all_values = false;
-                        if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                            break;
-                        }
-                    }
                 }
-                evals.push(Evaluation::new_tuple(session.sync_odoo, Some(values), expr.range));
+                let values = is_constant_expr(tuple).then(|| expr.elts.clone());
+                evals.push(Evaluation::new_tuple(session.sync_odoo, values, expr.range));
             },
             ExprOrIdent::Expr(Expr::Set(expr)) => {
                 evals.push(Evaluation::new_set(odoo, expr.range));
@@ -773,44 +753,24 @@ impl Evaluation {
                     }
                 }
             },
-            ExprOrIdent::Expr(Expr::Dict(expr)) => {
-                let mut all_values = true;
-                let mut values: Vec<(ruff_python_ast::Expr, ruff_python_ast::Expr)> = Vec::new();
-                for dict_item in expr.iter() {
-                    let dict_value = &dict_item.value;
-                    if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
-                        let (_, diags) = Evaluation::eval_from_ast(session, dict_value, parent, max_infer, false, required_dependencies);
-                        if is_in_validation {
-                            diagnostics.extend(diags);
-                        }
-                    }
-                    match dict_item.key.as_ref() {
-                        Some(key) => {
-                            if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
-                                let (_, diags) = Evaluation::eval_from_ast(session, key, parent, max_infer, false, required_dependencies);
-                                if is_in_validation {
-                                    diagnostics.extend(diags);
-                                }
-                            }
-                            if all_values && is_constant_expr(key) && is_constant_expr(dict_value) {
-                                values.push((key.clone(), dict_value.clone()));
-                            } else {
-                                all_values = false;
-                                if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                                    break;
-                                }
-                            }
-                        },
-                        None => {
-                            // do not handle dict unpacking
-                            all_values = false;
-                            if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                                break;
+            ExprOrIdent::Expr(dict @ Expr::Dict(expr)) => {
+                if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+                    for dict_item in expr.iter() {
+                        // The value, then the key, which dict unpacking doesn't have
+                        for item_expr in std::iter::once(&dict_item.value).chain(dict_item.key.as_ref()) {
+                            let (_, diags) = Evaluation::eval_from_ast(session, item_expr, parent, max_infer, false, required_dependencies);
+                            if is_in_validation {
+                                diagnostics.extend(diags);
                             }
                         }
                     }
                 }
-                evals.push(Evaluation::new_dict(session.sync_odoo, Some(values), expr.range));
+                let values = is_constant_expr(dict).then(|| {
+                    expr.iter()
+                        .filter_map(|dict_item| Some((dict_item.key.clone()?, dict_item.value.clone())))
+                        .collect()
+                });
+                evals.push(Evaluation::new_dict(session.sync_odoo, values, expr.range));
             },
             ExprOrIdent::Expr(Expr::Call(expr)) => {
                 // Check argument expressions for references and diagnostics
