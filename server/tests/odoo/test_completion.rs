@@ -309,3 +309,38 @@ pub fn test_import_completion_with_normalized_name(mut session: SessionInfo) {
     }
     assert!(failures.is_empty(), "Import completion on an NFKC-normalized name:\n{}", failures.join("\n"));
 }
+
+/// Members of `object` (`__class__`, ...) are offered on models, even if `object` is not in their bases.
+pub fn test_object_members_completion(mut session: SessionInfo) {
+    let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
+    let test_file = test_addons_path.join("module_1").join("models").join("to_complete.py").sanitize();
+    let disk_text = std::fs::read_to_string(&test_file).expect("Test file does not exist");
+    // The line that is exactly `return self` (see `test_lambda_is_not_a_member`): don't match on the line
+    // ending, as the fixture may be checked out with CRLF (git autocrlf on Windows).
+    let return_line = disk_text.lines().position(|line| line.trim() == "return self")
+        .expect("Expected a 'return self' line in to_complete.py");
+    let text: String = disk_text.split_inclusive('\n').enumerate()
+        .map(|(index, line)| if index == return_line { line.replacen("return self", "return self.__cl", 1) } else { line.to_string() })
+        .collect();
+
+    let did_open_params = lsp_types::DidOpenTextDocumentParams {
+        text_document: lsp_types::TextDocumentItem {
+            uri: FileMgr::pathname2uri(&test_file),
+            language_id: "python".to_string(),
+            version: 3,
+            text,
+        }
+    };
+    Odoo::handle_did_open(&mut session, did_open_params);
+
+    let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+        panic!("Failed to get file symbol");
+    };
+
+    // Cursor after `__cl` in `return self.__cl`
+    let column = disk_text.lines().nth(return_line).unwrap().find("return self").unwrap() + "return self.__cl".len();
+    let response = CompletionFeature::autocomplete(&mut session, file_symbol, file_info, None, return_line as u32, column as u32);
+    let labels = labels(response);
+    assert!(labels.iter().any(|l| l == "__class__"), "Expected '__class__' to be suggested after 'self.__cl', got: {:?}", labels);
+}
