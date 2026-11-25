@@ -1,5 +1,5 @@
-# Values of the Selection fields given to `create`, `write` and `update`, compared in domains, or given as
-# `default`, asserted by
+# Values of the Selection fields given to `create`, `write` and `update`, compared in domains, given as
+# `default`, compared or assigned, asserted by
 # tests/diagnostics/ols03030_selection_values.rs: one case per call, found by its line, which must stay unique
 # and ASCII-only.
 from odoo import fields, models
@@ -56,6 +56,47 @@ class SelectionValuesRecord(models.Model):
         self.search([('state', 'ilike', 'unknown_ilike')])
         # Odoo builds the values of a method at runtime
         self.search([('method_state', '=', 'unknown_method_domain')])
+
+    def selection_comparisons(self, value):
+        is_draft = self.state == 'draft'
+        is_unknown = self.state == 'unknown_equal'
+        is_reversed = 'unknown_reversed' == self.state
+        is_not_equal = self.state != 'unknown_not_equal'
+        is_in = self.state in ('done', 'unknown_in_tuple')
+        is_not_in = self.state not in ['draft', 'unknown_not_in_list']
+        is_in_set = self.state in {'unknown_in_set'}
+        # Through a relational field
+        is_parent = self.parent_id.state == 'unknown_parent'
+        # In a lambda, whose parameters have no type
+        records = self.filtered(lambda record: self.state == 'unknown_lambda')
+        records = self.filtered(lambda record: record.state == 'unknown_lambda_parameter')
+        # Each pair of a chain
+        is_chain = 'draft' == self.state != 'unknown_chain'
+        # Only the operators comparing values
+        is_less = self.state < 'unknown_less'
+        # A substring of the value, not a value
+        is_substring = 'unknown_substring' in self.state
+        # Odoo builds the values of a method at runtime
+        is_method = self.method_state == 'unknown_method_compare'
+        # Not a Selection field, or not a field
+        is_name = self.name == 'unknown_name_compare'
+        is_value = value == 'unknown_value_compare'
+
+    def selection_assignments(self):
+        self.state = 'draft'
+        self.state = 'unknown_assign'
+        self.parent_id.state = 'unknown_parent_assign'
+        for record in self:
+            record.state = 'unknown_loop_assign'
+        # Odoo builds the values of a method at runtime
+        self.method_state = 'unknown_method_assign'
+        # Not a Selection field, or not a string
+        self.name = 'unknown_name_assign'
+        self.state = self.name
+        # An annotated assignment
+        self.state: str = 'unknown_annotated'
+        # Only an assignment to a single target is checked, as for hover and completion
+        self.state = self.name = 'unknown_chained'
 
 
 class SelectionValuesExtension(models.Model):
