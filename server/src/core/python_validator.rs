@@ -593,9 +593,9 @@ impl PythonValidator {
                             let mut comodel_eval_weaks = Vec::new();
                             for sym in symbols {
                                 let evals = session.st().evaluations(sym).cloned().unwrap();
-                                for eval in evals {
+                                for symbol in Evaluation::get_symbols(session, &evals) {
                                     let followed = SymbolTable::follow_ref(
-                                        &eval.symbol.get_symbol(session, None, &mut vec![], None),
+                                        &symbol,
                                         session,
                                         None,
                                         true,

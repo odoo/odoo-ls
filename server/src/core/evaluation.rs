@@ -628,6 +628,14 @@ impl Evaluation {
         (analyze_result.evaluations, analyze_result.diagnostics)
     }
 
+    /// Returns the symbol of each of `evaluations`, after its hook, see `EvaluationSymbol::get_symbol`.
+    pub fn get_symbols(session: &mut SessionInfo, evaluations: &[Evaluation]) -> Vec<EvaluationSymbolPtr> {
+        evaluations
+            .iter()
+            .map(|evaluation| evaluation.symbol.get_symbol(session, None, &mut vec![], None))
+            .collect()
+    }
+
     pub fn expr_to_value(session: &mut SessionInfo, expr: &Expr, parent: SymbolKey, max_infer: &TextSize, for_annotation: bool, diagnostics: &mut Vec<Diagnostic>) -> Option<EvaluationValue> {
         let (evaluations, eval_diagnostics) = Self::eval_from_ast(
             session, expr, parent, max_infer, for_annotation, &mut vec![]

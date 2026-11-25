@@ -97,9 +97,9 @@ fn resolve_callables(
     )
     .0;
     let mut callables = vec![];
-    for eval in evaluations {
+    for symbol in Evaluation::get_symbols(session, &evaluations) {
         let followed_evals = SymbolTable::follow_ref(
-            &eval.symbol.get_symbol(session, None, &mut vec![], None),
+            &symbol,
             session,
             None,
             true,

@@ -588,9 +588,9 @@ fn complete_decorator_call(
     let scope = get_and_build_scope(session, file, offset as u32, false);
     let dec_evals = Evaluation::eval_from_ast(session, decorator_base, scope, max_infer, false, &mut vec![]).0;
     let mut followed_evals = vec![];
-    for eval in dec_evals {
+    for symbol in Evaluation::get_symbols(session, &dec_evals) {
         followed_evals.extend(
-            SymbolTable::follow_ref(&eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, true, false, None, None)
+            SymbolTable::follow_ref(&symbol, session, None, true, false, None, None)
         );
     }
     for decorator_eval in followed_evals{
@@ -626,8 +626,8 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
     let scope = get_and_build_scope(session, file, offset as u32, is_param);
     let from_module = session.st().find_module(file);
     let callable_evals = Evaluation::eval_from_ast(session, &expr_call.func, scope, &expr_call.func.range().start(), false, &mut vec![]).0;
-    let callable_eval_sym_ptrs = callable_evals.iter().flat_map(|callable_eval|
-        SymbolTable::follow_ref(&callable_eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, false, false, None, None)
+    let callable_eval_sym_ptrs = Evaluation::get_symbols(session, &callable_evals).iter().flat_map(|symbol|
+        SymbolTable::follow_ref(symbol, session, None, false, false, None, None)
     ).collect::<Vec<_>>();
     let (arg_index, value, keyword_name) = if let Some((index, arg)) = expr_call.arguments.args.iter().find_position(|arg|
         offset > arg.range().start().to_usize() && offset <= arg.range().end().to_usize())
