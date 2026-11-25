@@ -234,8 +234,9 @@ pub fn test_call_argument_completion(mut session: SessionInfo) {
     assert!(failures.is_empty(), "call argument completion:\n{}", failures.join("\n"));
 }
 
-/// The value of a Selection field given to `create`, `write` or `update` is completed by the field's
-/// values, merged from every class of the model
+/// The value of a Selection field given to `create`, `write` or `update`, compared in a domain or in
+/// Python, assigned, or given as default, is completed by the field's values, merged from every class
+/// of the model
 pub fn test_selection_value_completion(mut session: SessionInfo) {
     let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
     let test_file = test_addons_path.join("module_1").join("models").join("selection_model.py").sanitize();
@@ -248,7 +249,7 @@ pub fn test_selection_value_completion(mut session: SessionInfo) {
 
     let mut failures = vec![];
     // (text right before the cursor, labels that must be offered, labels that must not)
-    let cases: [(&str, &[&str], &[&str]); 11] = [
+    let cases: [(&str, &[&str], &[&str]); 18] = [
         // The values of the declaration, and of `selection_add` in an extension
         (r#"self.write({"literal": ""#, &["a", "b", "c"], &[]),
         (r#"self.write({"keyword": ""#, &["a"], &["b", "c"]),
@@ -266,6 +267,16 @@ pub fn test_selection_value_completion(mut session: SessionInfo) {
         (r#"literal_default = fields.Selection([("a", "A"), ("b", "B")], default=""#, &["a", "b"], &[]),
         (r#"constant_default = fields.Selection(STATES, default=""#, &["draft", "done"], &[]),
         (r#"selection_add=[("c", "C"), ("a",)], default=""#, &["c"], &["b"]),
+        // Compared in Python, on either side, alone or in a tuple, at the end of an attribute path
+        (r#"is_literal = self.literal == ""#, &["a", "b", "c"], &[]),
+        (r#"is_keyword = ""#, &["a"], &["b", "c"]),
+        (r#"is_in = self.literal in ("a", ""#, &["a", "b", "c"], &[]),
+        (r#"is_parent = self.parent_id.literal != ""#, &["a", "b", "c"], &[]),
+        // Only the operators comparing values
+        (r#"is_less = self.literal < ""#, &[], &["a", "b"]),
+        // Assigned
+        (r#"self.literal = ""#, &["a", "b", "c"], &[]),
+        (r#"self.parent_id.keyword = ""#, &["a"], &["b", "c"]),
     ];
     for (before_cursor, offered, not_offered) in cases {
         let (line, text) = content.lines().enumerate().find(|(_, text)| text.contains(before_cursor)).unwrap();

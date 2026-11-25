@@ -38,6 +38,16 @@ class SelectionModel(models.Model):
         self.search([("parent_id.literal", "!=", "a")])
         self.search([("literal", "ilike", "a")])
 
+    def _compare_values(self):
+        # The values of the Selection fields compared or assigned
+        is_literal = self.literal == "a"
+        is_keyword = "a" == self.keyword
+        is_in = self.literal in ("a", "a")
+        is_parent = self.parent_id.literal != "a"
+        is_less = self.literal < "a"
+        self.literal = "a"
+        self.parent_id.keyword = "a"
+
 
 class SelectionModelExtension(models.Model):
     _inherit = "pygls.tests.selection_model"

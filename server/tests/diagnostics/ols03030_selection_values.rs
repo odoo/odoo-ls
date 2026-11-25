@@ -3,8 +3,8 @@ use odoo_ls_server::threads::SessionInfo;
 use crate::common::case_failures;
 
 /// Test OLS03030 on the values of Selection fields given to `create`, `write` and `update`, compared in
-/// domains, or given as `default`.
-/// Each case is a call of `selection_values.py`, found by its line.
+/// domains, given as `default`, compared or assigned.
+/// Each case is a statement of `selection_values.py`, found by its line.
 pub fn test_ols03030_selection_values(mut session: SessionInfo) {
     // (the call as written, then the expected code and the text it points at, if invalid)
     let cases: &[(&str, Option<(&str, &str)>)] = &[
@@ -39,6 +39,34 @@ pub fn test_ols03030_selection_values(mut session: SessionInfo) {
         ("method_default_state = fields.Selection('_get_states', default='unknown_method_default')", None),
         // An extension's default can be a value it adds
         ("added_state = fields.Selection(selection_add=[('extra', 'Extra'), ('draft',)], default='extra')", None),
+        // Comparisons
+        ("is_draft = self.state == 'draft'", None),
+        ("is_unknown = self.state == 'unknown_equal'", Some(("OLS03030", "'unknown_equal'"))),
+        ("is_reversed = 'unknown_reversed' == self.state", Some(("OLS03030", "'unknown_reversed'"))),
+        ("is_not_equal = self.state != 'unknown_not_equal'", Some(("OLS03030", "'unknown_not_equal'"))),
+        ("is_in = self.state in ('done', 'unknown_in_tuple')", Some(("OLS03030", "'unknown_in_tuple'"))),
+        ("is_not_in = self.state not in ['draft', 'unknown_not_in_list']", Some(("OLS03030", "'unknown_not_in_list'"))),
+        ("is_in_set = self.state in {'unknown_in_set'}", Some(("OLS03030", "'unknown_in_set'"))),
+        ("is_parent = self.parent_id.state == 'unknown_parent'", Some(("OLS03030", "'unknown_parent'"))),
+        ("records = self.filtered(lambda record: self.state == 'unknown_lambda')", Some(("OLS03030", "'unknown_lambda'"))),
+        // The parameters of a lambda have no type, e.g. the records of `filtered`
+        ("records = self.filtered(lambda record: record.state == 'unknown_lambda_parameter')", None),
+        ("is_chain = 'draft' == self.state != 'unknown_chain'", Some(("OLS03030", "'unknown_chain'"))),
+        ("is_less = self.state < 'unknown_less'", None),
+        ("is_substring = 'unknown_substring' in self.state", None),
+        ("is_method = self.method_state == 'unknown_method_compare'", None),
+        ("is_name = self.name == 'unknown_name_compare'", None),
+        ("is_value = value == 'unknown_value_compare'", None),
+        // Assignments
+        ("self.state = 'draft'", None),
+        ("self.state = 'unknown_assign'", Some(("OLS03030", "'unknown_assign'"))),
+        ("self.parent_id.state = 'unknown_parent_assign'", Some(("OLS03030", "'unknown_parent_assign'"))),
+        ("record.state = 'unknown_loop_assign'", Some(("OLS03030", "'unknown_loop_assign'"))),
+        ("self.method_state = 'unknown_method_assign'", None),
+        ("self.name = 'unknown_name_assign'", None),
+        ("self.state = self.name", None),
+        ("self.state: str = 'unknown_annotated'", Some(("OLS03030", "'unknown_annotated'"))),
+        ("self.state = self.name = 'unknown_chained'", None),
     ];
     let failures = case_failures(&mut session, "selection_values.py", cases);
     assert!(
