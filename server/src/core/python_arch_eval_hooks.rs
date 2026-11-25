@@ -891,8 +891,8 @@ impl PythonArchEvalHooks {
             session.st_mut().insert_dependencies(file, &deps, current_step);
             diagnostics.extend(diags);
             let mut followed_evals = vec![];
-            for eval in dec_evals {
-                followed_evals.extend(SymbolTable::follow_ref(&eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, true, false, None, None));
+            for symbol in Evaluation::get_symbols(session, &dec_evals) {
+                followed_evals.extend(SymbolTable::follow_ref(&symbol, session, None, true, false, None, None));
             }
             for decorator_eval in followed_evals {
                 let EvaluationSymbolPtr::WEAK(decorator_eval_sym_weak) = decorator_eval else {

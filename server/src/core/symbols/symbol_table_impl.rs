@@ -2027,8 +2027,7 @@ impl SymbolTable {
             return false;
         };
         let evaluations = session.st()[v].evaluations.clone();
-        for eval in evaluations.iter() {
-            let symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
+        for symbol in Evaluation::get_symbols(session, &evaluations) {
             let eval_weaks = Self::follow_ref(&symbol, session, None, true, false, None, None);
             for eval_weak in eval_weaks.iter() {
                 if let Some(symbol) = eval_weak.upgrade_weak(session.st())
