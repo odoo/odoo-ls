@@ -1410,15 +1410,12 @@ impl Evaluation {
             },
             ExprOrIdent::Expr(Expr::Compare(compare_expr)) => {
                 if is_in_validation || odoo.evaluation_search.is_some() {
-                    let (_, diags) = Evaluation::eval_from_ast(session, compare_expr.first_operand(), parent, max_infer, false, required_dependencies);
-                        if is_in_validation {
-                            diagnostics.extend(diags);
-                        }
-                    for value in compare_expr.comparators().iter() {
-                        let (_, diags) = Evaluation::eval_from_ast(session, value, parent, max_infer, false, required_dependencies);
-                        if is_in_validation {
-                            diagnostics.extend(diags);
-                        }
+                    let (operand_evaluations, operand_diagnostics): (Vec<_>, Vec<_>) = compare_expr.operands.iter()
+                        .map(|operand| Evaluation::eval_from_ast(session, operand, parent, max_infer, false, required_dependencies))
+                        .unzip();
+                    if is_in_validation {
+                        diagnostics.extend(operand_diagnostics.into_iter().flatten());
+                        diagnostics.extend(python_validator::validate_compared_values(session, compare_expr, &operand_evaluations, module));
                     }
                 }
             },
