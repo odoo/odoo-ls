@@ -7,7 +7,7 @@ use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
 use crate::core::evaluation_utils::DeepFieldEvalWalker;
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::import_resolver;
-use crate::core::odoo::SyncOdoo;
+use crate::core::{odoo::SyncOdoo, python_utils};
 use crate::core::selection::{self, MergedSelection, SelectionValue};
 use crate::core::python_odoo_builder::ACCESS_OPERATOR_OPTIONS;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
@@ -181,14 +181,20 @@ fn complete_delete_stmt(session: &mut SessionInfo<'_>, file: SourceFileKey, stmt
     complete_expr( target, session, file, offset, false, &[])
 }
 
-/// Returns the expected types of `assigned_value`, from the name of `target`, e.g. model names
-/// for `_inherit`.
+/// Returns the expected types of `assigned_value` in an assignment to `target`, e.g. model names
+/// for `_inherit[s]`, `_order` values, and assigning to Selection fields.
 fn expected_types_of_target(
     session: &mut SessionInfo,
     file: SourceFileKey,
     target: &Expr,
     assigned_value: &Expr,
 ) -> Vec<ExpectedType> {
+    // A value of the field the target is, e.g. `rec.state = '`
+    if let Expr::Attribute(attribute) = target
+        && assigned_value.is_string_literal_expr()
+    {
+        return selection_value_expected_types(session, file, target, attribute.attr.as_str(), false);
+    }
     let Some(target_name) = target.as_name_expr() else {
         return vec![];
     };
@@ -570,11 +576,55 @@ fn complete_yield(session: &mut SessionInfo, file: SourceFileKey, expr_yield: &E
 }
 
 fn complete_compare(session: &mut SessionInfo, file: SourceFileKey, expr_compare: &ruff_python_ast::ExprCompare, offset: usize, is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
-    if offset > expr_compare.first_operand().range().start().to_usize() && offset <= expr_compare.first_operand().range().end().to_usize() {
-        return complete_expr( expr_compare.first_operand(), session, file, offset, is_param, expected_type);
+    let (index, operand) = expr_compare.operands.iter().enumerate().find(|(_, operand)| {
+        offset > operand.range().start().to_usize() && offset <= operand.range().end().to_usize()
+    })?;
+    // A value of the field it is compared to, e.g. `rec.state == '`, or values with `in`
+    if matches!(operand, Expr::StringLiteral(_) | Expr::List(_) | Expr::Tuple(_) | Expr::Set(_))
+        && let Some((field, attribute, _)) = python_utils::compared_attribute(expr_compare, index)
+    {
+        let value_types = selection_value_expected_types(session, file, &expr_compare.operands[field], attribute.attr.as_str(), is_param);
+        if !value_types.is_empty() {
+            return complete_expr(operand, session, file, offset, is_param, &value_types);
+        }
     }
-    let expr = expr_compare.comparators().iter().find(|expr| offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize())?;
-    complete_expr( expr, session, file, offset, is_param, expected_type)
+    complete_expr(operand, session, file, offset, is_param, expected_type)
+}
+
+/// Returns the expected types of a value of the field `field_name` the attribute `attribute`
+/// reads, one per model it is read on, e.g. two for a record of either of two models.
+fn selection_value_expected_types(
+    session: &mut SessionInfo,
+    file: SourceFileKey,
+    attribute: &Expr,
+    field_name: &str,
+    is_param: bool,
+) -> Vec<ExpectedType> {
+    attribute_models(session, file, attribute, is_param)
+        .into_iter()
+        .map(|model| ExpectedType::SELECTION_VALUE(model, oyarn!("{}", field_name)))
+        .collect()
+}
+
+/// Returns the models the attribute `attribute` is read on, evaluated where it is written,
+/// e.g. the model of `rec` in `rec.state`, or both models for a record of either of two models.
+fn attribute_models(
+    session: &mut SessionInfo,
+    file: SourceFileKey,
+    attribute: &Expr,
+    is_param: bool,
+) -> Vec<ModelSymbolKey> {
+    let scope = get_and_build_scope(session, file, attribute.range().start().to_u32(), is_param);
+    let evaluations = Evaluation::eval_from_ast(
+        session,
+        attribute,
+        scope,
+        &attribute.range().start(),
+        false,
+        &mut vec![],
+    )
+    .0;
+    features_utils::models_of_members(session, &evaluations)
 }
 
 fn complete_decorator_call(

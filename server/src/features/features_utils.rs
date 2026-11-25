@@ -15,7 +15,7 @@ mod type_info;
 mod tests;
 
 pub use api_decorators::{classify_api_decorator, ApiDecorator};
-pub use call_args::{find_call_param, model_called_on};
+pub use call_args::{find_call_param, model_called_on, models_of_members};
 pub use description::build_markdown_description;
 pub use field_params::{field_comodel_name, FieldParam};
 pub use order::order_model_class;

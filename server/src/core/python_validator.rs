@@ -1,4 +1,4 @@
-use ruff_python_ast::{Alias, AnyRootNodeRef, Expr, Identifier, Stmt, StmtAnnAssign, StmtAssert, StmtAssign, StmtAugAssign, StmtClassDef, StmtMatch, StmtRaise, StmtTry, StmtTypeAlias, StmtWith};
+use ruff_python_ast::{Alias, AnyRootNodeRef, Expr, ExprStringLiteral, Identifier, Stmt, StmtAnnAssign, StmtAssert, StmtAssign, StmtAugAssign, StmtClassDef, StmtMatch, StmtRaise, StmtTry, StmtTypeAlias, StmtWith};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use tracing::{trace, warn};
 use std::path::Path;
@@ -6,6 +6,7 @@ use crate::core::build_scheduler::BuildScheduler;
 use crate::core::diagnostics::{Diag, DiagnosticCode, create_diag};
 use crate::core::entry_point::EntryPointKey;
 use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
+use crate::core::python_utils;
 use crate::core::selection::MergedSelection;
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::file_mgr::Ast;
@@ -26,8 +27,10 @@ use super::python_arch_eval::PythonArchEval;
 
 mod order;
 mod record_values;
+mod selection_values;
 pub(crate) use order::OrderValidator;
 pub(crate) use record_values::validate_record_values_arg;
+pub(crate) use selection_values::validate_compared_values;
 
 #[derive(Debug)]
 pub struct PythonValidator {
@@ -368,10 +371,39 @@ impl PythonValidator {
         if let Some(value) = assign.value.as_ref() {
             self.validate_expr(session, value, &assign.range.start());
         }
+        let targets = std::slice::from_ref(assign.target.as_ref());
+        if let Some((target, value)) = python_utils::try_get_single_target_string(targets, assign.value.as_deref()) {
+            self.validate_assigned_value(session, target, value, &assign.range.start());
+        }
     }
 
     fn visit_assign(&mut self, session: &mut SessionInfo, assign: &StmtAssign) {
         self.validate_expr(session, &assign.value, &assign.range.start());
+        if let Some((target, value)) = python_utils::try_get_single_target_string(&assign.targets, Some(&assign.value)) {
+            self.validate_assigned_value(session, target, value, &assign.range.start());
+        }
+    }
+
+    /// Validate the string assigned to `target`, e.g. a value of a Selection field.
+    fn validate_assigned_value(
+        &mut self,
+        session: &mut SessionInfo,
+        target: &Expr,
+        value: &ExprStringLiteral,
+        max_infer: &TextSize,
+    ) {
+        let mut deps = vec![vec![], vec![], vec![]];
+        let diagnostics = selection_values::validate_assigned_value(
+            session,
+            target,
+            value,
+            *self.sym_stack.last().unwrap(),
+            max_infer,
+            self.current_module,
+            &mut deps,
+        );
+        session.sync_odoo.symbol_table.insert_dependencies(self.file, &deps, BuildSteps::VALIDATION);
+        self.diagnostics.extend(diagnostics);
     }
 
     fn visit_with(&mut self, session: &mut SessionInfo, stmt_with: &StmtWith) {
