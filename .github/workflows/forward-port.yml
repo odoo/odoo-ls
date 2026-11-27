@@ -1,0 +1,32 @@
+name: Forward-port
+
+on:
+  pull_request:
+    types: [closed]
+    branches: ['release-[0-9]+.[0-9]+', 'beta-[0-9]+.[0-9]+']
+
+permissions: {}
+
+jobs:
+  forward-port:
+    if: >-
+      github.event.pull_request.merged
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && !contains(github.event.pull_request.labels.*.name, 'no-fw')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - name: Forward-port
+        run: python3 scripts/forward_port.py ${{ github.event.pull_request.number }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com

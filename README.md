@@ -53,10 +53,9 @@ If you can't find your answer there, feel free to open an issue or a discussion 
 
 ## Branches description
 
-`master` contains all new merged content
-`alpha` contains all features that are freezed for the next beta version and tested internally
-`beta` contains the latest pre-released public version (downloadable packages, available on marketplace that supports pre-release tags)
-`release` contains the latest released public version (downloadable packages, available on marketplace)
+`main` contains all new merged content
+`beta-1.x` contains fixes for the pre-released beta version
+`release-1.x` contains fixes for the released stable version
 
 ## Contributing
 

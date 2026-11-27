@@ -1,0 +1,36 @@
+name: After release
+
+on:
+  workflow_run:
+    workflows: [Build Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  after-release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && endsWith(github.event.workflow_run.head_branch, '.0')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Create version branch
+        run: |
+          minor=$(cut -d. -f2 <<<"$TAG")
+          if (( minor % 2 )); then kind=beta; else kind=release; fi
+          branch=$kind-${TAG%.0}
+          git push origin "HEAD:refs/heads/$branch"
+          pr=$(gh pr list --state merged --search "$SHA" --json number --jq '.[0].number')
+          gh pr comment "$pr" --body "Branch \`$branch\` created from \`$TAG\`."
