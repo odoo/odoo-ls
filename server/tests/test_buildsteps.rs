@@ -105,13 +105,13 @@ fn test_queue_is_noop_once_step_is_done() {
 
     let file_a = get_file(&session, &module_dir, "file_a").unwrap_buildable_key();
     assert_eq!(session.st().build_status(file_a, BuildSteps::VALIDATION), BuildStatus::DONE);
-    assert_eq!(BuildScheduler::get_rebuild_queue_size(&mut session), 0);
+    assert_eq!(BuildScheduler::get_rebuild_queue_size(&session), 0);
 
     // `queue()` only inserts when the symbol's current step is PENDING; a fully-built symbol
     // has nothing left to schedule.
     BuildScheduler::queue(&mut session, file_a);
 
-    assert_eq!(BuildScheduler::get_rebuild_queue_size(&mut session), 0);
+    assert_eq!(BuildScheduler::get_rebuild_queue_size(&session), 0);
 }
 
 #[test]
@@ -319,9 +319,8 @@ fn test_invalidation_applied_at_the_end_of_the_phase() {
     let (mut odoo, config) = setup::setup::setup_server(false);
     let (mut session, module_dir) = build_module(&mut odoo, config);
     let (file_a, file_c) = queue_arch_eval_of_a_and_c(&mut session, &module_dir);
-    let entry = session.st().get_entry(file_a);
 
-    assert!(BuildScheduler::build_one(&mut session, entry, false));
+    assert!(BuildScheduler::build_one(&mut session, false));
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::DONE);
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::PENDING);
 
@@ -331,20 +330,20 @@ fn test_invalidation_applied_at_the_end_of_the_phase() {
     });
 
     // file_c is still in the ARCH_EVAL phase: the invalidation waits
-    assert!(BuildScheduler::build_one(&mut session, entry, false));
+    assert!(BuildScheduler::build_one(&mut session, false));
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::DONE);
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::DONE);
 
     // the phase is over: file_a is reset, and file_c with it as it was built with the previous ARCH_EVAL of
     // file_a. They are queued again in that order, and file_a is built.
-    assert!(BuildScheduler::build_one(&mut session, entry, false));
+    assert!(BuildScheduler::build_one(&mut session, false));
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::DONE);
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::PENDING);
 
-    assert!(BuildScheduler::build_one(&mut session, entry, false));
+    assert!(BuildScheduler::build_one(&mut session, false));
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::DONE);
     // built once again each: nothing left
-    assert!(!BuildScheduler::build_one(&mut session, entry, false));
+    assert!(!BuildScheduler::build_one(&mut session, false));
 }
 
 /// The invalidation of a file that did not build the step yet is overtaken: it builds it with what
@@ -354,9 +353,8 @@ fn test_invalidation_of_a_file_not_built_yet_is_overtaken() {
     let (mut odoo, config) = setup::setup::setup_server(false);
     let (mut session, module_dir) = build_module(&mut odoo, config);
     let (file_a, file_c) = queue_arch_eval_of_a_and_c(&mut session, &module_dir);
-    let entry = session.st().get_entry(file_a);
 
-    assert!(BuildScheduler::build_one(&mut session, entry, false));
+    assert!(BuildScheduler::build_one(&mut session, false));
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::DONE);
 
     // a build of the phase invalidates file_c, still waiting for its ARCH_EVAL
@@ -364,10 +362,10 @@ fn test_invalidation_of_a_file_not_built_yet_is_overtaken() {
         SymbolTable::invalidate(session, file_c, BuildSteps::ARCH_EVAL);
     });
 
-    assert!(BuildScheduler::build_one(&mut session, entry, false));
+    assert!(BuildScheduler::build_one(&mut session, false));
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::DONE);
     // the phase is over, with nothing to build again
-    assert!(!BuildScheduler::build_one(&mut session, entry, false));
+    assert!(!BuildScheduler::build_one(&mut session, false));
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::DONE);
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::DONE);
 }
@@ -377,7 +375,7 @@ fn test_invalidation_of_a_file_not_built_yet_is_overtaken() {
 fn invalidate_from_nested_build(session: &mut SessionInfo, file: SourceFileKey, nested: BuildableSymbolKey) {
     BuildScheduler::defer_invalidations(session, |session| {
         session.st_mut().set_build_status(file.into(), BuildSteps::ARCH_EVAL, BuildStatus::IN_PROGRESS);
-        BuildScheduler::nested_build(session, nested, |session| {
+        BuildScheduler::nested_build(session, nested, BuildSteps::ARCH_EVAL, |session| {
             SymbolTable::invalidate(session, file, BuildSteps::ARCH_EVAL);
         });
         session.st_mut().set_build_status(file.into(), BuildSteps::ARCH_EVAL, BuildStatus::DONE);
@@ -420,7 +418,7 @@ fn test_overtaken_invalidation_queues_the_file() {
     let file_a = get_file(&session, &module_dir, "file_a").as_source_file_key().unwrap();
     // file_a waits for its validation, out of the queues
     session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::PENDING);
-    assert_eq!(BuildScheduler::get_rebuild_queue_size(&mut session), 0);
+    assert_eq!(BuildScheduler::get_rebuild_queue_size(&session), 0);
 
     BuildScheduler::defer_invalidations(&mut session, |session| {
         SymbolTable::invalidate(session, file_a, BuildSteps::VALIDATION);

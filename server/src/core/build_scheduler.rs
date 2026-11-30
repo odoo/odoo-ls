@@ -1,17 +1,18 @@
-use std::{path::Path, sync::atomic::Ordering};
+use std::{ops::{Index, IndexMut}, path::Path, sync::atomic::Ordering};
 
 use lsp_types::MessageType;
 use tracing::{error, info, trace, warn};
 
-use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, symbol_keys::{BuildableSymbolKey, SourceFileKey, SymbolKey}, symbol_table_impl::{CreateError, PendingInvalidations}}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::SessionInfo, utils::{HashMap, HashSet}};
+use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, symbol_keys::{BuildableSymbolKey, FunctionKey, SourceFileKey, SymbolKey}, symbol_table_impl::{CreateError, PendingInvalidations}}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::SessionInfo, utils::{HashMap, HashSet}};
 
 /// Maximum number of builds of the same step (ARCH or ARCH_EVAL) of a symbol in one `process_rebuilds`: once
 /// reached, the symbol is not reset to that step anymore until its end. An invalidation loop then ends, with every
 /// symbol built (see `BuildScheduler::may_reset`).
 const MAX_REBUILDS_PER_SYMBOL: u32 = 10;
 
-/// The phases of the build loops (see `BuildScheduler::build_one`): one per queue, built in this order
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The phases of the build loops (`BuildScheduler::build_one` and `BuildScheduler::process_rebuilds`): one per
+/// queue, built in this order
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum BuildPhase {
     Arch,
     ArchEval,
@@ -20,23 +21,58 @@ enum BuildPhase {
     Validation,
 }
 
-#[derive(Debug)]
+impl BuildPhase {
+    const ALL: [BuildPhase; 5] = [Self::Arch, Self::ArchEval, Self::FunctionArch, Self::FunctionArchEval, Self::Validation];
+
+    /// The step built by the phase
+    fn step(self) -> BuildSteps {
+        match self {
+            Self::Arch | Self::FunctionArch => BuildSteps::ARCH,
+            Self::ArchEval | Self::FunctionArchEval => BuildSteps::ARCH_EVAL,
+            Self::Validation => BuildSteps::VALIDATION,
+        }
+    }
+
+    fn builds_functions(self) -> bool {
+        matches!(self, Self::FunctionArch | Self::FunctionArchEval)
+    }
+}
+
+/// The build queues, one per phase
+#[derive(Debug, Default)]
+struct BuildQueues([FifoWeakHashSet<BuildableSymbolKey>; BuildPhase::ALL.len()]);
+
+impl BuildQueues {
+    /// Number of items queued in each phase
+    fn lens(&self) -> [usize; BuildPhase::ALL.len()] {
+        BuildPhase::ALL.map(|phase| self[phase].len())
+    }
+}
+
+impl Index<BuildPhase> for BuildQueues {
+    type Output = FifoWeakHashSet<BuildableSymbolKey>;
+
+    fn index(&self, phase: BuildPhase) -> &Self::Output {
+        &self.0[phase as usize]
+    }
+}
+
+impl IndexMut<BuildPhase> for BuildQueues {
+    fn index_mut(&mut self, phase: BuildPhase) -> &mut Self::Output {
+        &mut self.0[phase as usize]
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct BuildScheduler {
-    rebuild_arch: FifoWeakHashSet<BuildableSymbolKey>,
-    rebuild_arch_eval: FifoWeakHashSet<BuildableSymbolKey>,
-    /// Functions of the python files waiting for validation, whose ARCH has to be built. They
-    /// are built after the ARCH and ARCH_EVAL of all files, but before any validation (see `queue_functions`).
-    rebuild_func_arch: FifoWeakHashSet<BuildableSymbolKey>,
-    /// Same as `rebuild_func_arch`, for the ARCH_EVAL of the functions, once all their ARCH are built
-    rebuild_func_arch_eval: FifoWeakHashSet<BuildableSymbolKey>,
-    rebuild_validation: FifoWeakHashSet<BuildableSymbolKey>,
+    queues: BuildQueues,
     /// Invalidations requested while something is being built
     pending_invalidations: PendingInvalidations,
     /// Phase of the last item built by the build loops, `None` once the pending invalidations are applied
     phase: Option<BuildPhase>,
-    /// Symbols being built by `build_now`, the innermost last: the builds that need another symbol build it
-    /// with `build_now`, nested in theirs (see `nested_build`)
-    nested_builds: Vec<BuildableSymbolKey>,
+    /// Symbols being built by `build_now`, with the step being built, the innermost last: the builds that need
+    /// another symbol build it with `build_now`, nested in theirs (see `nested_build`)
+    nested_builds: Vec<(BuildableSymbolKey, BuildSteps)>,
     /// Number of builds of the ARCH and ARCH_EVAL of the symbols by the current `process_rebuilds`
     rebuilds: HashMap<(BuildableSymbolKey, BuildSteps), u32>,
 }
@@ -47,25 +83,9 @@ macro_rules! bs {
     };
 }
 
-impl Default for BuildScheduler {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl BuildScheduler {
     pub fn new() -> Self {
-        BuildScheduler {
-            rebuild_arch: FifoWeakHashSet::new(),
-            rebuild_arch_eval: FifoWeakHashSet::new(),
-            rebuild_func_arch: FifoWeakHashSet::new(),
-            rebuild_func_arch_eval: FifoWeakHashSet::new(),
-            rebuild_validation: FifoWeakHashSet::new(),
-            pending_invalidations: PendingInvalidations::default(),
-            phase: None,
-            nested_builds: vec![],
-            rebuilds: HashMap::default(),
-        }
+        Self::default()
     }
 
     pub(crate) fn pending_invalidations(&mut self) -> &mut PendingInvalidations {
@@ -82,10 +102,11 @@ impl BuildScheduler {
         result
     }
 
-    /// Run `build`, that builds `symbol` for `build_now`: nested in the builds in progress, if any, as they wait
-    /// for it. The invalidations it requests for them are not overtaken by their builds (see `is_innermost_build`).
-    pub fn nested_build<R>(session: &mut SessionInfo, symbol: impl Into<BuildableSymbolKey>, build: impl FnOnce(&mut SessionInfo) -> R) -> R {
-        bs!(session).nested_builds.push(symbol.into());
+    /// Run `build`, that builds `step` of `symbol` for `build_now`: nested in the builds in progress, if any, as
+    /// they wait for it. The invalidations it requests for them are not overtaken by their builds (see
+    /// `is_innermost_build`).
+    pub fn nested_build<R>(session: &mut SessionInfo, symbol: impl Into<BuildableSymbolKey>, step: BuildSteps, build: impl FnOnce(&mut SessionInfo) -> R) -> R {
+        bs!(session).nested_builds.push((symbol.into(), step));
         let result = build(session);
         bs!(session).nested_builds.pop();
         result
@@ -96,7 +117,15 @@ impl BuildScheduler {
     /// part of its build.
     pub(crate) fn is_innermost_build(session: &SessionInfo, file: SourceFileKey) -> bool {
         bs!(session).nested_builds.last()
-            .is_none_or(|&symbol| session.st().get_file(symbol.into()) == Some(file))
+            .is_none_or(|&(symbol, _)| session.st().get_file(symbol.into()) == Some(file))
+    }
+
+    /// The innermost function whose ARCH or ARCH_EVAL is being built by `build_now`, if any
+    pub fn innermost_function_build(session: &SessionInfo) -> Option<FunctionKey> {
+        bs!(session).nested_builds.iter().rev().find_map(|&(symbol, step)| match symbol {
+            BuildableSymbolKey::Function(function) if step <= BuildSteps::ARCH_EVAL => Some(function),
+            _ => None,
+        })
     }
 
     /// While `hold` is set, the invalidations of sub functions wait until it is unset, even when
@@ -105,66 +134,31 @@ impl BuildScheduler {
         bs!(session).pending_invalidations.set_hold_sub_functions(hold);
     }
 
-    /// Build one item from the build queues: ARCH first, then ARCH_EVAL. Only if `validation` is `true`, the
-    /// functions (ARCH, then ARCH_EVAL) and then VALIDATION: without it, the function queues are left as they are.
-    /// The invalidations requested by the builds of a phase (see `BuildPhase`) are applied once the phase is
-    /// over: when the next item to build is in another phase (see `next_phase`).
-    /// Returns false once the queues to build are empty (the ARCH and ARCH_EVAL ones only, without `validation`).
-    pub fn build_one(session: &mut SessionInfo, entry: EntryPointKey, validation: bool) -> bool {
-        let Some(phase) = Self::phase_of_next_symbol(session, validation, validation) else {
+    /// Build one item from the build queues, phase by phase (see `BuildPhase`). Without `validation`, only the
+    /// ARCH and ARCH_EVAL ones: the function and validation queues are left as they are.
+    /// The invalidations requested by the builds of a phase are applied once the phase is over (see
+    /// `phase_of_next_symbol`).
+    /// Returns false once the queues to build are empty.
+    pub fn build_one(session: &mut SessionInfo, validation: bool) -> bool {
+        let last = if validation { BuildPhase::Validation } else { BuildPhase::ArchEval };
+        let Some(phase) = Self::phase_of_next_symbol(session, last) else {
             return false;
         };
-        Self::defer_invalidations(session, |session| match phase {
-            BuildPhase::Arch => {
-                if let Some(symbol) = bs!(session).rebuild_arch.pop_front_valid(&session.sync_odoo.symbol_table)
-                && let Some(python_buildable) = symbol.as_python_buildable()
-                && let Some(mut builder) = PythonArchBuilder::new(session.st(), entry, python_buildable) {
-                    builder.load_arch(session);
-                }
-            },
-            BuildPhase::ArchEval => {
-                if let Some(symbol) = bs!(session).rebuild_arch_eval.pop_front_valid(&session.sync_odoo.symbol_table)
-                && let Some(python_buildable) = symbol.as_python_buildable()
-                && let Some(mut builder) = PythonArchEval::new(session.st(), entry, python_buildable) {
-                    builder.eval_arch(session);
-                }
-            },
-            BuildPhase::FunctionArch => Self::build_one_function(session, BuildSteps::ARCH),
-            BuildPhase::FunctionArchEval => Self::build_one_function(session, BuildSteps::ARCH_EVAL),
-            BuildPhase::Validation => {
-                if let Some(symbol) = bs!(session).rebuild_validation.pop_front_valid(&session.sync_odoo.symbol_table) {
-                    Self::validate(session, symbol.into(), entry);
-                }
-            },
-        });
+        if let Some(symbol) = bs!(session).queues[phase].pop_front_valid(&session.sync_odoo.symbol_table) {
+            Self::defer_invalidations(session, |session| Self::build_queued(session, symbol, phase));
+        }
         true
     }
 
-    /// The phase of the first non empty queue: the functions are only included if `functions` is set, and the
-    /// validation if `validation` is set.
-    fn first_queued_phase(session: &SessionInfo, functions: bool, validation: bool) -> Option<BuildPhase> {
-        let bs = &bs!(session);
-        if !bs.rebuild_arch.is_empty() {
-            Some(BuildPhase::Arch)
-        } else if !bs.rebuild_arch_eval.is_empty() {
-            Some(BuildPhase::ArchEval)
-        } else if functions && !bs.rebuild_func_arch.is_empty() {
-            Some(BuildPhase::FunctionArch)
-        } else if functions && !bs.rebuild_func_arch_eval.is_empty() {
-            Some(BuildPhase::FunctionArchEval)
-        } else if validation && !bs.rebuild_validation.is_empty() {
-            Some(BuildPhase::Validation)
-        } else {
-            None
-        }
-    }
-
-    /// The phase of the next item to build (see `first_queued_phase`), or `None` if there is nothing left to build.
+    /// The phase of the next item to build: the one of the first non empty queue, up to the one of `last`, or
+    /// `None` if they are all empty.
     /// If it is not the phase of the last item built, the phase of the last item is over: the invalidations
     /// its builds requested are applied first. They can queue symbols again, in any phase.
-    fn phase_of_next_symbol(session: &mut SessionInfo, functions: bool, validation: bool) -> Option<BuildPhase> {
+    fn phase_of_next_symbol(session: &mut SessionInfo, last: BuildPhase) -> Option<BuildPhase> {
         loop {
-            let next = Self::first_queued_phase(session, functions, validation);
+            let next = BuildPhase::ALL.into_iter()
+                .take_while(|&phase| phase <= last)
+                .find(|&phase| !bs!(session).queues[phase].is_empty());
             if next.is_some() && next == bs!(session).phase {
                 return next;
             }
@@ -181,24 +175,59 @@ impl BuildScheduler {
         SymbolTable::apply_pending_invalidations(session);
     }
 
-    /// Build the `step` (ARCH or ARCH_EVAL) of the next function in its queue, if any
-    fn build_one_function(session: &mut SessionInfo, step: BuildSteps) {
-        let queue = match step {
-            BuildSteps::ARCH => &mut bs!(session).rebuild_func_arch,
-            _ => &mut bs!(session).rebuild_func_arch_eval,
-        };
-        let Some(function) = queue.pop_front_valid(&session.sync_odoo.symbol_table) else {
-            return;
-        };
-        if !session.st().ready_for_step(function, step) {
+    /// Build `symbol`, popped from the queue of `phase`
+    fn build_queued(session: &mut SessionInfo, symbol: BuildableSymbolKey, phase: BuildPhase) {
+        let step = phase.step();
+        if phase.builds_functions() && !session.st().ready_for_step(symbol, step) {
             return; // already built (by a dependent evaluation or the build of its parent function)
         }
         if DEBUG_STEPS {
-            trace!("PROCESSING FUNCTION FROM {step:?} - {}", session.st().debug_path(function.into()));
+            trace!("PROCESSING FROM {phase:?} - {}", session.st().debug_path(symbol.into()));
         }
-        BuildScheduler::build_now(session, function, step);
-        if step == BuildSteps::ARCH {
-            Self::queue_function(session, function);
+        if phase.builds_functions() {
+            Self::build_now(session, symbol, step);
+            if step == BuildSteps::ARCH {
+                Self::queue_function(session, symbol);
+            }
+        } else {
+            let entry = session.st().get_entry(symbol);
+            Self::build(session, symbol, step, entry);
+        }
+    }
+
+    /// Build `step` of `symbol`, with the builder of its kind
+    fn build(session: &mut SessionInfo, symbol: BuildableSymbolKey, step: BuildSteps, entry: EntryPointKey) {
+        match (step, symbol) {
+            (BuildSteps::ARCH, _) => {
+                if let Some(python_buildable) = symbol.as_python_buildable()
+                && let Some(mut builder) = PythonArchBuilder::new(session.st(), entry, python_buildable) {
+                    builder.load_arch(session);
+                }
+            },
+            (BuildSteps::ARCH_EVAL, _) => {
+                if let Some(python_buildable) = symbol.as_python_buildable()
+                && let Some(mut builder) = PythonArchEval::new(session.st(), entry, python_buildable) {
+                    builder.eval_arch(session);
+                }
+            },
+            (BuildSteps::VALIDATION, BuildableSymbolKey::XmlFile(xml)) => {
+                let mut validator = XmlValidator::new(entry, xml, session.st(), session.ep_mgr());
+                validator.validate(session);
+            },
+            (BuildSteps::VALIDATION, BuildableSymbolKey::CsvFile(csv)) => {
+                let mut validator = CsvValidator::new();
+                validator.validate(session, csv);
+            },
+            (BuildSteps::VALIDATION, BuildableSymbolKey::JsFile(js)) => {
+                let mut validator = JsValidator::new(js);
+                validator.validate(session);
+            },
+            (BuildSteps::VALIDATION, _) => {
+                if let Some(python_buildable) = symbol.as_python_buildable() {
+                    let mut validator = PythonValidator::new(session.st(), entry, python_buildable);
+                    validator.validate(session);
+                }
+            },
         }
     }
 
@@ -206,7 +235,7 @@ impl BuildScheduler {
     /// they have to be built (ARCH and ARCH_EVAL) before the validation of any file.
     pub fn queue_functions(session: &mut SessionInfo, file: impl Into<BuildableSymbolKey>) {
         let file = file.into();
-        if !bs!(session).rebuild_validation.contains(&file) || !matches!(file, BuildableSymbolKey::File(_) | BuildableSymbolKey::PythonPackage(_) | BuildableSymbolKey::Module(_)) {
+        if !bs!(session).queues[BuildPhase::Validation].contains(&file) || !matches!(file, BuildableSymbolKey::File(_) | BuildableSymbolKey::PythonPackage(_) | BuildableSymbolKey::Module(_)) {
             return;
         }
         for function in session.st().iter_inner_functions(file.into()) {
@@ -220,8 +249,8 @@ impl BuildScheduler {
             return;
         }
         match current_step {
-            BuildSteps::ARCH => bs!(session).rebuild_func_arch.insert(function),
-            BuildSteps::ARCH_EVAL => bs!(session).rebuild_func_arch_eval.insert(function),
+            BuildSteps::ARCH => bs!(session).queues[BuildPhase::FunctionArch].insert(function),
+            BuildSteps::ARCH_EVAL => bs!(session).queues[BuildPhase::FunctionArchEval].insert(function),
             BuildSteps::VALIDATION => {}, // validated with its file
         }
     }
@@ -239,80 +268,60 @@ impl BuildScheduler {
             trace!("QUEUED FOR {current_step:?} - {}", session.sync_odoo.symbol_table.debug_path(symbol.into()));
         }
         match current_step {
-            BuildSteps::ARCH => bs!(session).rebuild_arch.insert(symbol),
-            BuildSteps::ARCH_EVAL => bs!(session).rebuild_arch_eval.insert(symbol),
+            BuildSteps::ARCH => bs!(session).queues[BuildPhase::Arch].insert(symbol),
+            BuildSteps::ARCH_EVAL => bs!(session).queues[BuildPhase::ArchEval].insert(symbol),
             BuildSteps::VALIDATION => {
-                bs!(session).rebuild_validation.insert(symbol);
+                bs!(session).queues[BuildPhase::Validation].insert(symbol);
                 Self::queue_functions(session, symbol);
             }
         }
     }
 
-    pub fn get_rebuild_queue_size(session: &mut SessionInfo) -> usize {
-        bs!(session).rebuild_arch.len() +
-        bs!(session).rebuild_arch_eval.len() +
-        Self::functions_queue_len(session) +
-        bs!(session).rebuild_validation.len()
-    }
-
-    fn functions_queue_len(session: &SessionInfo) -> usize {
-        bs!(session).rebuild_func_arch.len() + bs!(session).rebuild_func_arch_eval.len()
-    }
-
-    fn has_work(session: &SessionInfo) -> bool {
-        !bs!(session).rebuild_arch.is_empty() || !bs!(session).rebuild_arch_eval.is_empty()
-        || Self::functions_queue_len(session) > 0 || !bs!(session).rebuild_validation.is_empty()
+    pub fn get_rebuild_queue_size(session: &SessionInfo) -> usize {
+        bs!(session).queues.lens().iter().sum()
     }
 
     /// Remaining validation work, including the functions to build before the validation
-    pub fn validation_queue_len(session: &mut SessionInfo) -> usize {
-        Self::functions_queue_len(session) + bs!(session).rebuild_validation.len()
+    pub fn validation_queue_len(session: &SessionInfo) -> usize {
+        [BuildPhase::FunctionArch, BuildPhase::FunctionArchEval, BuildPhase::Validation].iter()
+            .map(|&phase| bs!(session).queues[phase].len())
+            .sum()
     }
 
-    fn pop_item(session: &mut SessionInfo, step: BuildSteps) -> Option<BuildableSymbolKey> {
-        // Validation does not produce anything that would be needed for another validation, so we can simply pop from the validation queue,
-        // and skip all the dependency checks for validation.
-        if step == BuildSteps::VALIDATION {
-            return bs!(session).rebuild_validation.pop_front_valid(&session.sync_odoo.symbol_table);
+    /// Pop the next symbol to build from the queue of `phase`. From the ARCH and ARCH_EVAL queues, the one with
+    /// the fewest dependencies on its step still queued, so that they are built first. The functions and the
+    /// validations do not build anything needed by the other items of their queue: the first one.
+    fn pop_item(session: &mut SessionInfo, phase: BuildPhase) -> Option<BuildableSymbolKey> {
+        let st = &session.sync_odoo.symbol_table;
+        if !matches!(phase, BuildPhase::Arch | BuildPhase::ArchEval) {
+            return bs!(session).queues[phase].pop_front_valid(st);
         }
-        //Part 1: Find the symbol with a unmutable set
-        let set =  match step {
-            BuildSteps::ARCH => &bs!(session).rebuild_arch,
-            BuildSteps::ARCH_EVAL => &bs!(session).rebuild_arch_eval,
-            BuildSteps::VALIDATION => &bs!(session).rebuild_validation,
-        };
-        let mut selected_sym: Option<BuildableSymbolKey> = None;
-        let mut selected_count: u32 = 999999999;
-        for sym in set.iter_valid(&session.sync_odoo.symbol_table) {
-            let file = session.sync_odoo.symbol_table.get_file(sym.into()).unwrap();
+        let step = phase.step();
+        let queue = &bs!(session).queues[phase];
+        let mut selected: Option<(BuildableSymbolKey, usize)> = None;
+        for symbol in queue.iter_valid(st) {
+            let file = st.get_file(symbol.into()).unwrap();
             // Queues of previous steps are empty at this point, only dependencies on the current step can be pending
-            let current_count = session.sync_odoo.symbol_table.get_all_dependencies(file, step).get(step as usize)
-                .map(|dep_set| dep_set.iter_valid(&session.sync_odoo.symbol_table)
-                    .filter(|&dep| set.contains(&dep.into()))
-                    .count() as u32)
-                .unwrap_or(0);
-            if current_count < selected_count {
-                selected_sym = Some(sym);
-                selected_count = current_count;
-                if current_count == 0 {
+            let queued_dependencies = st.get_all_dependencies(file, step).get(step as usize)
+                .map_or(0, |dependencies| dependencies.iter_valid(st)
+                    .filter(|&dependency| queue.contains(&dependency.into()))
+                    .count());
+            if selected.is_none_or(|(_, fewest)| queued_dependencies < fewest) {
+                selected = Some((symbol, queued_dependencies));
+                if queued_dependencies == 0 {
                     break;
                 }
             }
         }
-        let set =  match step {
-            BuildSteps::ARCH_EVAL => &mut bs!(session).rebuild_arch_eval,
-            BuildSteps::VALIDATION => &mut bs!(session).rebuild_validation,
-            _ => &mut bs!(session).rebuild_arch,
-        };
-        if selected_sym.is_none() {
-            set.clear(); //remove any potential dead weak ref
+        let queue = &mut bs!(session).queues[phase];
+        let Some((symbol, _)) = selected else {
+            queue.clear(); //remove any potential dead weak ref
             return None;
-        }
-        let selected_sym_unwrapped = selected_sym.unwrap();
-        if !set.remove(&selected_sym_unwrapped) {
+        };
+        if !queue.remove(&symbol) {
             panic!("Unable to remove selected symbol from rebuild set")
         }
-        Some(selected_sym_unwrapped)
+        Some(symbol)
     }
 
     fn add_from_self_reload(session: &mut SessionInfo) {
@@ -325,7 +334,7 @@ impl BuildScheduler {
                 Ok(symbol) => symbol,
                 Err(CreateError::NothingOnDisk) => continue,
                 Err(CreateError::Existing(existing)) => panic!(
-                   "reload path {path} still occupied by {existing:?}: unload failed to unlink it" 
+                   "reload path {path} still occupied by {existing:?}: unload failed to unlink it"
                 ),
             };
             session.st_mut().set_is_external(new_symbol, false);
@@ -355,6 +364,7 @@ impl BuildScheduler {
 
     /// Build the queued symbols, phase by phase (see `BuildPhase`). The invalidations requested by the builds of a
     /// phase are applied at its end, and queue again the symbols to rebuild (see `SymbolTable::invalidate`).
+    /// With `no_validation`, the validations are left to the delayed rebuild.
     pub fn process_rebuilds(session: &mut SessionInfo, no_validation: bool) -> bool {
         let result = Self::defer_invalidations(session, |session| Self::process_rebuilds_impl(session, no_validation));
         bs!(session).rebuilds.clear();
@@ -372,25 +382,27 @@ impl BuildScheduler {
         Self::end_phase(session);
 
         //workdone progress
-        let mut reporter = Self::has_work(session)
+        let mut reporter = (Self::get_rebuild_queue_size(session) > 0)
             .then(|| ProgressReporterRemaining::start(session, "Odoo: Indexing"));
-        trace!("Starting rebuild: {:?} - {:?} - {:?} - {:?}", bs!(session).rebuild_arch.len(), bs!(session).rebuild_arch_eval.len(), Self::functions_queue_len(session), bs!(session).rebuild_validation.len());
+        trace!("Starting rebuild: {:?}", bs!(session).queues.lens());
+        // functions are built even without validation: requests need them (instance attributes, return types...)
+        let last = if no_validation { BuildPhase::FunctionArchEval } else { BuildPhase::Validation };
         loop {
             if session.sync_odoo.need_rebuild {
                 break;
             }
-            // functions are built even without validation: requests need them (instance attributes, return types...)
-            let Some(phase) = Self::phase_of_next_symbol(session, true, !no_validation) else {
+            let Some(phase) = Self::phase_of_next_symbol(session, last) else {
                 // the validations are left to the delayed rebuild, if any
-                if no_validation && !bs!(session).rebuild_validation.is_empty() {
+                if no_validation && !bs!(session).queues[BuildPhase::Validation].is_empty() {
                     session.request_delayed_rebuild();
                 }
                 break;
             };
             if DEBUG_THREADS {
-                trace!("remains: {:?} - {:?} - {:?} - {:?}", bs!(session).rebuild_arch.len(), bs!(session).rebuild_arch_eval.len(), Self::functions_queue_len(session), bs!(session).rebuild_validation.len());
+                trace!("remains: {:?}", bs!(session).queues.lens());
             }
-            let queue_size = bs!(session).rebuild_arch.len() * 3 + bs!(session).rebuild_arch_eval.len() * 2 + Self::validation_queue_len(session);
+            let queues = &bs!(session).queues;
+            let queue_size = queues[BuildPhase::Arch].len() * 3 + queues[BuildPhase::ArchEval].len() * 2 + Self::validation_queue_len(session);
             if let Some(reporter) = &mut reporter {
                 reporter.report_progress(queue_size);
             }
@@ -401,62 +413,25 @@ impl BuildScheduler {
                 }
                 return false;
             }
-            match phase {
-                BuildPhase::Arch => {
-                    let Some(sym_key) = BuildScheduler::pop_item(session, BuildSteps::ARCH) else {
-                        continue;
-                    };
-                    if DEBUG_STEPS {
-                        trace!("PROCESSING FROM ARCH - {}", session.st().debug_path(sym_key.into()));
-                    }
-                    let (_, entry) = session.st().get_tree_and_entry(sym_key.into());
-                    Self::count_rebuild(session, sym_key, BuildSteps::ARCH);
-                    if let Some(python_buildable) = sym_key.as_python_buildable()
-                    && let Some(mut builder) = PythonArchBuilder::new(session.st(), entry, python_buildable) {
-                        builder.load_arch(session);
-                    };
-                },
-                BuildPhase::ArchEval => {
-                    let Some(sym_key) = BuildScheduler::pop_item(session, BuildSteps::ARCH_EVAL) else {
-                        continue;
-                    };
-                    if DEBUG_STEPS {
-                        trace!("PROCESSING FROM ARCH_EVAL - {}", session.st().debug_path(sym_key.into()));
-                    }
-                    let (_, entry) = session.st().get_tree_and_entry(sym_key.into());
-                    Self::count_rebuild(session, sym_key, BuildSteps::ARCH_EVAL);
-                    if let Some(python_buildable) = sym_key.as_python_buildable()
-                    && let Some(mut builder) = PythonArchEval::new(session.st(), entry, python_buildable) {
-                        builder.eval_arch(session);
-                    };
-                },
-                BuildPhase::FunctionArch | BuildPhase::FunctionArchEval | BuildPhase::Validation => {
-                    // a request is waiting: let it run. Not when building for a request (no_validation), as it needs the functions
-                    if !no_validation
-                    && session.sync_odoo.state_init == InitState::ODOO_READY
-                    && session.sync_odoo.interrupt_rebuild.load(Ordering::SeqCst) {
-                        session.sync_odoo.interrupt_rebuild.store(false, Ordering::SeqCst);
-                        session.log_message(MessageType::INFO, S!("Rebuild interrupted"));
-                        // the request runs while nothing is being built
-                        Self::end_phase(session);
-                        return true;
-                    }
-                    match phase {
-                        BuildPhase::FunctionArch => Self::build_one_function(session, BuildSteps::ARCH),
-                        BuildPhase::FunctionArchEval => Self::build_one_function(session, BuildSteps::ARCH_EVAL),
-                        _ => {
-                            let Some(sym_key) = BuildScheduler::pop_item(session, BuildSteps::VALIDATION) else {
-                                continue;
-                            };
-                            if DEBUG_STEPS {
-                                trace!("PROCESSING FROM VALIDATION - {}", session.st().debug_path(sym_key.into()));
-                            }
-                            let (_, entry) = session.st().get_tree_and_entry(sym_key.into());
-                            Self::validate(session, sym_key.into(), entry);
-                        },
-                    }
-                },
+            // a request is waiting: let it run once the files are built. Not when building for a request
+            // (no_validation), as it needs the functions
+            if phase >= BuildPhase::FunctionArch
+            && !no_validation
+            && session.sync_odoo.state_init == InitState::ODOO_READY
+            && session.sync_odoo.interrupt_rebuild.load(Ordering::SeqCst) {
+                session.sync_odoo.interrupt_rebuild.store(false, Ordering::SeqCst);
+                session.log_message(MessageType::INFO, S!("Rebuild interrupted"));
+                // the request runs while nothing is being built
+                Self::end_phase(session);
+                return true;
             }
+            let Some(symbol) = Self::pop_item(session, phase) else {
+                continue;
+            };
+            if matches!(phase, BuildPhase::Arch | BuildPhase::ArchEval) {
+                Self::count_rebuild(session, symbol, phase.step());
+            }
+            Self::build_queued(session, symbol, phase);
         }
         if session.sync_odoo.need_rebuild {
             session.log_message(MessageType::INFO, S!("Rebuild required. Resetting database on breaktime..."));
@@ -468,7 +443,7 @@ impl BuildScheduler {
         if let Some(reporter) = &mut reporter {
             reporter.end();
         }
-        trace!("Leaving rebuild with remaining tasks: {:?} - {:?} - {:?} - {:?}", bs!(session).rebuild_arch.len(), bs!(session).rebuild_arch_eval.len(), Self::functions_queue_len(session), bs!(session).rebuild_validation.len());
+        trace!("Leaving rebuild with remaining tasks: {:?}", bs!(session).queues.lens());
         true
     }
 
@@ -497,29 +472,6 @@ impl BuildScheduler {
             .all(|built| bs!(session).rebuilds.get(&(symbol, built)).is_none_or(|&count| count < MAX_REBUILDS_PER_SYMBOL))
     }
 
-    fn validate(session: &mut SessionInfo, sym_key: SymbolKey, entry: EntryPointKey) {
-        match sym_key {
-            SymbolKey::XmlFile(xml) => {
-                let mut validator = XmlValidator::new(entry, xml, session.st(), session.ep_mgr());
-                validator.validate(session);
-            },
-            SymbolKey::CsvFile(csv) => {
-                let mut validator = CsvValidator::new();
-                validator.validate(session, csv);
-            },
-            SymbolKey::JsFile(js) => {
-                let mut validator = JsValidator::new(js);
-                validator.validate(session);
-            },
-            _ => {
-                if let Some(python_buildable) = sym_key.as_python_buildable() {
-                    let mut validator = PythonValidator::new(session.st(), entry, python_buildable);
-                    validator.validate(session);
-                }
-            }
-        }
-    }
-
     /* Ask for an immediate rebuild of the given symbol if possible.
      */
     pub fn build_now(session: &mut SessionInfo, symbol: impl Into<BuildableSymbolKey>, step: BuildSteps) {
@@ -544,29 +496,10 @@ impl BuildScheduler {
         }
         if session.st().ready_for_step(symbol, step) {
             Self::build_now_dependencies(session, symbol, step, visited);
-            let entry_point = session.st().get_entry(symbol);
-            let function_build = matches!(symbol, BuildableSymbolKey::Function(_)) && step <= BuildSteps::ARCH_EVAL;
-            if let BuildableSymbolKey::Function(function) = symbol && function_build {
-                session.sync_odoo.functions_in_build.push(function);
-            }
-            if let Some(python_buildable) = symbol.as_python_buildable() {
-                Self::nested_build(session, symbol, |session| {
-                    if step == BuildSteps::ARCH {
-                        if let Some(mut builder) = PythonArchBuilder::new(session.st(), entry_point, python_buildable) {
-                            builder.load_arch(session);
-                        }
-                    } else if step == BuildSteps::ARCH_EVAL {
-                        if let Some(mut builder) = PythonArchEval::new(session.st(), entry_point, python_buildable) {
-                            builder.eval_arch(session);
-                        };
-                    } else if step == BuildSteps::VALIDATION {
-                        let mut validator = PythonValidator::new(session.st(), entry_point, python_buildable);
-                        validator.validate(session);
-                    }
-                });
-            }
-            if function_build {
-                session.sync_odoo.functions_in_build.pop();
+            // only the python symbols are built on demand
+            if symbol.as_python_buildable().is_some() {
+                let entry_point = session.st().get_entry(symbol);
+                Self::nested_build(session, symbol, step, |session| Self::build(session, symbol, step, entry_point));
             }
         } else if DEBUG_REBUILD_NOW {
             let current_step = session.st().get_current_build_step(symbol);

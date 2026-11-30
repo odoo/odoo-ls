@@ -194,7 +194,6 @@ pub struct SyncOdoo {
     pub evaluation_search: Option<ReferenceTarget>, //If set, any evaluation will be check against this value. If evaluation matches, location is kept in evaluation_locations
     pub evaluation_locations: Vec<Location>,
     pub typeshed_weak_cache: TypeshedWeakReferences, //cache of weak references to important typeshed symbols, to avoid having to look for them in the graph for each evaluation
-    pub functions_in_build: Vec<FunctionKey>, // functions whose ARCH or ARCH_EVAL is being built, innermost last
     languages_by_source: WeakMap<SourceFileKey, HashSet<String>>,
     language_dependents: WeakSet<SymbolKey>,
     pre_parse_cache: Option<Arc<PreParseCache>>, // used by `build_modules`
@@ -256,7 +255,6 @@ impl SyncOdoo {
             typeshed_weak_cache: TypeshedWeakReferences::new(),
             languages_by_source: WeakMap::new(),
             language_dependents: WeakSet::new(),
-            functions_in_build: vec![],
             pre_parse_cache: None,
 
             test_mode: false,
@@ -724,7 +722,7 @@ impl SyncOdoo {
                 BuildScheduler::defer_invalidations(session, |session| builder.load_arch(session));
             }
             // Drain build queues, skip validation
-            while BuildScheduler::build_one(session, main_entry, false) {
+            while BuildScheduler::build_one(session, false) {
                 if session.sync_odoo.terminate_rebuild.load(Ordering::Relaxed) { return; }
             }
 
@@ -740,7 +738,7 @@ impl SyncOdoo {
         SymbolTable::apply_pending_invalidations(session);
         // Drain validation queue
         let total_items = BuildScheduler::validation_queue_len(session) as u32;
-        while BuildScheduler::build_one(session, main_entry, true) {
+        while BuildScheduler::build_one(session, true) {
             if session.sync_odoo.terminate_rebuild.load(Ordering::Relaxed) { return; }
             let items_left = BuildScheduler::validation_queue_len(session) as u32;
             // report progress (total_items > 0, otherwise loop wouldn't run)

@@ -689,7 +689,7 @@ impl Evaluation {
         let is_in_validation = match parent_file_or_func.typ() {
             SymType::FILE | SymType::PACKAGE(_) | SymType::FUNCTION => {
                 session.st().build_status(parent_file_or_func.unwrap_buildable_key(), BuildSteps::VALIDATION) == BuildStatus::IN_PROGRESS
-                || session.sync_odoo.functions_in_build.last().is_some_and(|&function| {
+                || BuildScheduler::innermost_function_build(session).is_some_and(|function| {
                     session.st().get_file(function.into()).is_some_and(|file| parent_file_or_func == SymbolKey::from(file))
                 })
             },
