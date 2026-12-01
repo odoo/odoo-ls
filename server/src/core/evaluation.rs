@@ -500,8 +500,15 @@ impl Evaluation {
     }
 
     pub fn follow_ref_and_get_value(&self, session: &mut SessionInfo, context: Option<&Context>, diagnostics: &mut Vec<Diagnostic>) -> Option<EvaluationValue> {
+        self.follow_ref_and_get_value_with_holder(session, context, diagnostics)
+            .map(|(value, _)| value)
+    }
+
+    /// As `follow_ref_and_get_value`, with the symbol holding the value
+    /// The holder is `None` when the value is the evaluation's own, e.g. a literal.
+    pub fn follow_ref_and_get_value_with_holder(&self, session: &mut SessionInfo, context: Option<&Context>, diagnostics: &mut Vec<Diagnostic>) -> Option<(EvaluationValue, Option<SymbolKey>)> {
         if let Some(value) = &self.value {
-            return Some(value.clone());
+            return Some((value.clone(), None));
         }
         let eval_symbol = self.symbol.get_symbol(session, None, diagnostics, None);
         if eval_symbol.is_expired_if_weak(session.st()) {
@@ -514,7 +521,7 @@ impl Evaluation {
         let eval_sym = w.weak.upgrade(session.st())?;
         let evals = session.st().evaluations(eval_sym)?;
         if evals.len() == 1 {
-            return evals[0].value.clone();
+            return evals[0].value.clone().map(|value| (value, Some(eval_sym)));
         };
         None
     }
@@ -638,6 +645,13 @@ impl Evaluation {
     }
 
     pub fn expr_to_value(session: &mut SessionInfo, expr: &Expr, parent: SymbolKey, max_infer: &TextSize, for_annotation: bool, diagnostics: &mut Vec<Diagnostic>) -> Option<EvaluationValue> {
+        Self::expr_to_value_with_holder(session, expr, parent, max_infer, for_annotation, diagnostics)
+            .map(|(value, _)| value)
+    }
+
+    /// As `expr_to_value`, with the symbol holding the value, e.g. the constant `expr` names.
+    /// The holder is `None` when `expr` is the value itself.
+    pub fn expr_to_value_with_holder(session: &mut SessionInfo, expr: &Expr, parent: SymbolKey, max_infer: &TextSize, for_annotation: bool, diagnostics: &mut Vec<Diagnostic>) -> Option<(EvaluationValue, Option<SymbolKey>)> {
         let (evaluations, eval_diagnostics) = Self::eval_from_ast(
             session, expr, parent, max_infer, for_annotation, &mut vec![]
         );
@@ -645,7 +659,7 @@ impl Evaluation {
         let [evaluation] = evaluations.as_slice() else {
             return None;
         };
-        evaluation.follow_ref_and_get_value(session, None, diagnostics)
+        evaluation.follow_ref_and_get_value_with_holder(session, None, diagnostics)
     }
 
     /* Given an Expr, try to return the represented String. None if it can't be achieved */
