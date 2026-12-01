@@ -1,6 +1,10 @@
 use crate::common;
 use lsp_types::CompletionResponse;
+use odoo_ls_server::constants::BuildSteps;
+use odoo_ls_server::core::build_scheduler::BuildScheduler;
 use odoo_ls_server::core::odoo::SyncOdoo;
+use odoo_ls_server::core::symbols::SymbolTable;
+use odoo_ls_server::core::symbols::symbol_keys::KeyValidator;
 use odoo_ls_server::features::completion::CompletionFeature;
 use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::PathSanitizer;
@@ -49,6 +53,33 @@ pub fn test_instance_attributes(mut session: SessionInfo) {
     // `t.extra` at module level is injected by the module-level `t.extra = "b"` (file ARCH_EVAL)
     let hover = common::get_hover_markdown(&mut session, file_symbol, file_info, 24, 3).unwrap_or_default();
     assert!(hover.contains("extra") && hover.contains("str"), "hover on t.extra should show a str, got: {hover:?}");
+}
+
+/// Invalidating a file removes the ext symbols injected by its methods when the invalidation is
+/// applied, at the end of the build phase: not while something is being built, as the build may use them.
+pub fn test_ext_symbols_removed_after_the_build(mut session: SessionInfo) {
+    let path = env::current_dir()
+        .unwrap()
+        .join("tests/data/python/expressions/instance_attributes.py")
+        .sanitize();
+    common::prepare_custom_entry_point(&mut session, path.as_str());
+
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+        .expect("Failed to get file symbol");
+    let test_class = session.st().get_symbol(file_symbol.into(), (&[], &["Test"]), u32::MAX)[0];
+    let count = session.st().get_ext_symbol(test_class, "count");
+    assert_eq!(count.len(), 1, "`self.count` should be injected into Test");
+
+    BuildScheduler::defer_invalidations(&mut session, |session| {
+        SymbolTable::invalidate(session, file_symbol, BuildSteps::VALIDATION);
+        assert_eq!(session.st().get_ext_symbol(test_class, "count"), count, "kept while something is being built");
+    });
+    SymbolTable::apply_pending_invalidations(&mut session);
+    assert!(session.st().get_ext_symbol(test_class, "count").is_empty());
+    assert!(!session.st().is_key_valid(count[0]));
+
+    BuildScheduler::process_rebuilds(&mut session, false);
+    assert_eq!(session.st().get_ext_symbol(test_class, "count").len(), 1, "`self.count` should be injected again");
 }
 
 /// `base.x = ...` also injects `x` into the functions, files and packages `base` evaluates to,
