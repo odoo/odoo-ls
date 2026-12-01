@@ -40,7 +40,6 @@ pub fn test_instance_attributes_definition(mut session: SessionInfo) {
     let ir_asset_file = session.st().get_file(asset_paths).unwrap();
     SymbolTable::invalidate(&mut session, ir_asset_file, BuildSteps::VALIDATION);
     assert!(session.st().get_ext_symbol(asset_paths, "memo").is_empty());
-    BuildScheduler::queue(&mut session, ir_asset_file);
     // as done before a goto definition request
     BuildScheduler::process_rebuilds(&mut session, true);
     let ir_asset = std::fs::read_to_string(Path::new(&env::var("COMMUNITY_PATH").unwrap()).join("odoo/addons/base/models/ir_asset.py")).unwrap();
