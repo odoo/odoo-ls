@@ -1,5 +1,5 @@
 use oxc::{allocator::Allocator, diagnostics::OxcDiagnostic, parser::Parser, semantic::SemanticBuilder, span::SourceType};
-use oxc_linter::{ConfigStore, ConfigStoreBuilder, ContextSubHost, ContextSubHostOptions, ExternalPluginStore, LintOptions, ModuleRecord};
+use oxc_linter::{ConfigStore, ConfigStoreBuilder, ContextSubHost, ContextSubHostOptions, ExternalPluginStore, LintOptions, ModuleRecord, Oxlintrc};
 use oxc::syntax::module_record::{ExportExportName, ImportImportName};
 use ruff_python_ast::{ModModule, PySourceType, token::{Token, TokenKind}};
 use ruff_python_parser::Parsed;
@@ -220,9 +220,10 @@ pub fn parse_js_inner(contents: &str, path: &str) -> ParsedJs {
     let module_record = Arc::new(ModuleRecord::new(os_path, &parser_module_record, &semantic));
     let context_sub_host = ContextSubHost::new(semantic, module_record, 0, ContextSubHostOptions::default());
 
-    // Create a linter with default (correctness) rules and run it
+    let oxlintrc = Oxlintrc::from_string(OXLINTRC).expect("invalid OXLINTRC");
     let mut external_plugin_store = ExternalPluginStore::default();
-    let config = ConfigStoreBuilder::default()
+    let config = ConfigStoreBuilder::from_oxlintrc(false, oxlintrc, None, &mut external_plugin_store, None)
+        .expect("failed to build linter config")
         .build(&mut external_plugin_store)
         .expect("failed to build linter config");
     let config_store = ConfigStore::new(
@@ -1520,5 +1521,15 @@ export class Counter extends Component {
         assert!(parsed.syntax_diagnostics.is_empty());
         assert!(parsed.lint_diagnostics.is_empty());
         assert!(!parse_js_inner(COMPONENT, "/mod/static/src/x.js").decls.is_empty());
+    }
+
+    #[test]
+    fn no_unused_expressions_allows_ternary_with_calls() {
+        let flags_unused_expression = |source: &str| {
+            parse_js_inner(source, "/mod/static/src/x.js").lint_diagnostics.iter()
+                .any(|d| d.code.to_string() == "eslint(no-unused-expressions)")
+        };
+        assert!(flags_unused_expression("c ? a : b;"));
+        assert!(!flags_unused_expression("c ? a() : b();"));
     }
 }
