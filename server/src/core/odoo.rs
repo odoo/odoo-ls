@@ -4,6 +4,7 @@ use crate::core::component_mgr::ComponentMgr;
 use crate::core::diagnostics::{Diag, DiagnosticCode, create_diag};
 use crate::core::entry_point::{EntryPointKey, EntryPointType};
 use crate::core::file_mgr::{AstKind, FileInfo, PreloadedFile};
+use crate::core::js_linter;
 use crate::core::js_module_scope;
 use crate::core::module_load_order::sort_by_load_order;
 use crate::core::pre_parser::{PreParseCache, PreParser};
@@ -205,6 +206,7 @@ pub struct SyncOdoo {
     pub tsserver_bridge: Option<TsServerBridge>,
     pub js_templates: HashMap<String, WeakSet<XmlTemplateKey>>,
     pub component_mgr: ComponentMgr,
+    pub oxlinter: Option<Arc<oxc_linter::Linter>>,
 }
 
 unsafe impl Send for SyncOdoo {}
@@ -258,6 +260,7 @@ impl Clone for SyncOdoo {
             tsserver_bridge: None,
             js_templates: self.js_templates.clone(),
             component_mgr: self.component_mgr.clone(),
+            oxlinter: None,
         }
     }
 }
@@ -317,6 +320,7 @@ impl SyncOdoo {
             tsserver_bridge: None,
             js_templates: HashMap::default(),
             component_mgr: ComponentMgr::default(),
+            oxlinter: None,
         }
     }
 
@@ -341,6 +345,7 @@ impl SyncOdoo {
         //drop all entries, except entries of opened files
         session.sync_odoo.entry_point_mgr.reset_entry_points(&mut session.sync_odoo.symbol_table, false);
         session.sync_odoo.component_mgr = ComponentMgr::default();
+        session.sync_odoo.oxlinter = None;
         SyncOdoo::init(session, config);
     }
 
@@ -476,6 +481,9 @@ impl SyncOdoo {
                 })
             })
         };
+        if !session.sync_odoo.config.is_javascript_disabled() && session.sync_odoo.config.is_oxlint_enabled() {
+            session.sync_odoo.oxlinter = Some(Arc::new(js_linter::build_oxlinter(session)));
+        }
         if SyncOdoo::load_builtins(session) {
             session.sync_odoo.state_init = InitState::PYTHON_READY;
             SyncOdoo::build_database(session);

@@ -81,7 +81,7 @@ fn test_multiple_components_in_one_file() {
 /// or `{class} -> default from {specifier}`, in source order. Goes through the real parse, so
 /// the import bindings come from OXC's module record, not from a hand-written map.
 fn super_refs(source: &str) -> Vec<String> {
-    let parsed = parse_js(source, "owl_component.js");
+    let parsed = parse_js(source, "owl_component.js", None);
     assert!(parsed.syntax_diagnostics.is_empty(), "unexpected parse errors: {:?}", parsed.syntax_diagnostics);
     parsed.component_descriptors
         .iter()

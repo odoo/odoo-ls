@@ -1,5 +1,5 @@
 use oxc::{allocator::Allocator, diagnostics::OxcDiagnostic, parser::Parser, semantic::SemanticBuilder, span::SourceType};
-use oxc_linter::{ConfigStore, ConfigStoreBuilder, ContextSubHost, ContextSubHostOptions, ExternalPluginStore, LintOptions, ModuleRecord};
+use oxc_linter::{ContextSubHost, ContextSubHostOptions, ModuleRecord};
 use oxc::syntax::module_record::{ExportExportName, ImportImportName};
 use ruff_python_ast::{ModModule, PySourceType, token::{Token, TokenKind}};
 use ruff_python_parser::Parsed;
@@ -158,14 +158,14 @@ pub const JS_PARSE_STACK_SIZE: usize = 8 * 1024 * 1024;
 /// ([`crate::core::pre_parser`]).
 ///
 /// Everything session-dependent is left to the caller — see [`FileInfo::apply_parsed_js`].
-pub fn parse_js(contents: &str, path: &str) -> ParsedJs {
+pub fn parse_js(contents: &str, path: &str, linter: Option<&oxc_linter::Linter>) -> ParsedJs {
     // Recursive-descent parse/semantic can overflow the default stack on deeply-nested
     // ASTs (e.g. minified JS). Run on a dedicated thread with a known-large stack.
     // Callers already on such a stack (pre-parse workers) skip this and call parse_js_inner.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(JS_PARSE_STACK_SIZE)
-            .spawn_scoped(scope, || parse_js_inner(contents, path))
+            .spawn_scoped(scope, || parse_js_inner(contents, path, linter))
             .expect("failed to spawn JS parsing thread")
             .join()
             .unwrap_or_default()
@@ -174,7 +174,7 @@ pub fn parse_js(contents: &str, path: &str) -> ParsedJs {
 
 /// The body of [`parse_js`], without the stack-headroom thread. Only call from a
 /// thread that already has at least [`JS_PARSE_STACK_SIZE`] of stack.
-pub fn parse_js_inner(contents: &str, path: &str) -> ParsedJs {
+pub fn parse_js_inner(contents: &str, path: &str, linter: Option<&oxc_linter::Linter>) -> ParsedJs {
     let is_lib = path.contains("/static/lib/");
     if is_lib && !js_utils::is_headed_odoo_module(contents) {
         return ParsedJs::not_an_odoo_module();
@@ -214,23 +214,15 @@ pub fn parse_js_inner(contents: &str, path: &str) -> ParsedJs {
     if !syntax_diagnostics.is_empty() {
         return ParsedJs { component_descriptors, decls, imports, reexports, has_exports, syntax_diagnostics, lint_diagnostics: vec![] };
     }
+    let Some(linter) = linter else {
+        return ParsedJs { component_descriptors, decls, imports, reexports, has_exports, syntax_diagnostics, lint_diagnostics: vec![] };
+    };
     // Look for semantic errors
     let semantic = semantic_ret.semantic;
     // Build the linter module record and context
     let module_record = Arc::new(ModuleRecord::new(os_path, &parser_module_record, &semantic));
     let context_sub_host = ContextSubHost::new(semantic, module_record, 0, ContextSubHostOptions::default());
 
-    // Create a linter with default (correctness) rules and run it
-    let mut external_plugin_store = ExternalPluginStore::default();
-    let config = ConfigStoreBuilder::default()
-        .build(&mut external_plugin_store)
-        .expect("failed to build linter config");
-    let config_store = ConfigStore::new(
-        config,
-        HashMap::default(),
-        external_plugin_store,
-    );
-    let linter = oxc_linter::Linter::new(LintOptions::default(), config_store, None);
     let messages = linter.run(os_path, vec![context_sub_host], &allocator);
     let lint_diagnostics = messages.into_iter().map(|m| m.error).collect();
 
@@ -525,7 +517,7 @@ impl FileInfo {
     fn build_js_ast(session: &mut SessionInfo, key: FileInfoKey, _is_external: bool) {
         let parsed = {
             let contents = session.file_mgr()[key].file_info_ast.text_document.as_ref().unwrap().contents();
-            parse_js(contents, &session.file_mgr()[key].uri)
+            parse_js(contents, &session.file_mgr()[key].uri, session.sync_odoo.oxlinter.as_deref())
         };
         FileInfo::apply_parsed_js(session, key, parsed);
     }
@@ -1447,24 +1439,25 @@ export class Counter extends Component {
     fn only_static_lib_needs_a_header_to_be_parsed() {
         let headered = format!("/** @odoo-module */\n{COMPONENT}");
 
-        let skipped = parse_js_inner(COMPONENT, "/mod/static/lib/x.js");
+        let skipped = parse_js_inner(COMPONENT, "/mod/static/lib/x.js", None);
         assert!(skipped.imports.is_empty());
         assert!(skipped.component_descriptors.is_empty());
 
-        assert_extracted(&parse_js_inner(&headered, "/mod/static/lib/x.js"), &headered);
+        assert_extracted(&parse_js_inner(&headered, "/mod/static/lib/x.js", None), &headered);
         // `static/src` and `static/tests` are modules unconditionally.
-        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/src/x.js"), COMPONENT);
-        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/tests/x.js"), COMPONENT);
+        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/src/x.js", None), COMPONENT);
+        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/tests/x.js", None), COMPONENT);
     }
 
     /// A lib file that *is* a module is still not the user's code, so it stays
     /// out of workspace symbols and out of the OXC diagnostics.
     #[test]
     fn a_lib_module_yields_no_decls_or_diagnostics() {
-        let parsed = parse_js_inner(&format!("/** @odoo-module */\n{COMPONENT}"), "/mod/static/lib/x.js");
+        let linter = crate::core::js_linter::default_linter();
+        let parsed = parse_js_inner(&format!("/** @odoo-module */\n{COMPONENT}"), "/mod/static/lib/x.js", Some(&linter));
         assert!(parsed.decls.is_empty());
         assert!(parsed.syntax_diagnostics.is_empty());
         assert!(parsed.lint_diagnostics.is_empty());
-        assert!(!parse_js_inner(COMPONENT, "/mod/static/src/x.js").decls.is_empty());
+        assert!(!parse_js_inner(COMPONENT, "/mod/static/src/x.js", Some(&linter)).decls.is_empty());
     }
 }
