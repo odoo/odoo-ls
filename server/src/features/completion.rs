@@ -1165,7 +1165,7 @@ fn domain_value_type(
 }
 
 /// Returns the completion item of a Selection value: its key, with its label.
-fn selection_value_item(SelectionValue(key, label): &SelectionValue) -> CompletionItem {
+fn selection_value_item(SelectionValue(key, label, _): &SelectionValue) -> CompletionItem {
     CompletionItem {
         label: key.to_string(),
         kind: Some(lsp_types::CompletionItemKind::ENUM_MEMBER),
