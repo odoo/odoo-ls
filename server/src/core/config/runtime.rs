@@ -221,6 +221,12 @@ impl ConfigEntry {
     pub fn ts_check(&self) -> bool {
         self.as_bool(ConfigKey::TsCheck)
     }
+    pub fn is_oxlint_enabled(&self) -> bool {
+        self.as_bool(ConfigKey::EnableOxlint)
+    }
+    pub fn oxlint_config_path(&self) -> Option<String> {
+        self.opt_str(ConfigKey::OxlintConfigPath).map(str::to_string)
+    }
     pub fn is_semantic_tokens_python_disabled(&self) -> bool {
         self.as_bool(ConfigKey::DisableSemanticTokensPython)
     }

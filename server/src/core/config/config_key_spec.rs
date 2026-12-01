@@ -37,6 +37,8 @@ pub enum ConfigKey {
     DisableSemanticTokensPython,
     DisableSemanticTokensJavascript,
     DisableSemanticTokensXml,
+    EnableOxlint,
+    OxlintConfigPath,
 }
 
 pub(super) fn specs() -> Vec<FieldSpec> {
@@ -116,5 +118,11 @@ pub(super) fn specs() -> Vec<FieldSpec> {
             .default(ConfigValue::bool(false)),
         FieldSpec::new(DisableSemanticTokensXml, "disable_semantic_tokens_xml", Bool)
             .default(ConfigValue::bool(false)),
+        FieldSpec::new(EnableOxlint, "enable_oxlint", Bool)
+            .default(ConfigValue::bool(true))
+            .triggers_restart(),
+        FieldSpec::new(OxlintConfigPath, "oxlint_config_path", Str)
+            .triggers_restart()
+            .stage(ResolvePaths, stages::canon_oxlint_config_path),
     ]
 }
