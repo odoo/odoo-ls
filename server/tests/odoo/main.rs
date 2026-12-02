@@ -13,6 +13,7 @@ mod test_language;
 mod test_ls;
 mod test_module_lifecycle;
 mod test_references;
+mod test_selection_values;
 mod test_semantic_tokens;
 mod test_start_server;
 mod test_xml_fields;
