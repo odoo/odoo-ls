@@ -6,7 +6,7 @@ use odoo_ls_server::utils::PathSanitizer;
 use crate::common::Fixture;
 
 /// Hover and go to definition on a value of a Selection field: in a dict of values, a domain, the
-/// `default` of the field, or the key of a value the field declares.
+/// `default` of the field, the key of a value the field declares, a comparison or an assignment.
 pub fn test_selection_values(mut session: SessionInfo) {
     let models_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/addons/module_1/models");
     let fixture = Fixture::open(&mut session, &models_path.join("selection_model.py").sanitize());
@@ -31,12 +31,20 @@ pub fn test_selection_values(mut session: SessionInfo) {
         (r#"("parent_id.literal""#, r#""a""#, Some(format!("`a`: A{lb}Selection value of `parent_id.literal` on {model}"))),
         ("constant_default = ", r#""draft""#, Some(format!("`draft`: Draft{lb}Selection value of `constant_default` on {model}"))),
         ("selection_add=[", r#"default="c""#, Some(format!("`c`: C{lb}Selection value of `literal` on {model}"))),
+        // Compared or assigned
+        ("is_literal = ", r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        ("is_keyword = ", r#""a""#, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
+        ("is_in = ", r#""a")"#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        ("is_parent = ", r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        (r#"self.literal = "a""#, r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        ("self.parent_id.keyword = ", r#""a""#, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
         // Declared by `selection`, by position or keyword, or by `selection_add`
         (r#"literal = fields.Selection([("a""#, r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         ("keyword = fields.Selection(selection=", r#""a""#, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
         ("selection_add=[", r#"("c""#, Some(format!("`c`: C{lb}Selection value of `literal` on {model}"))),
         // Not an equality operator, values odoo-ls can't read, a label, or a constant
         (r#""ilike""#, r#""a""#, None),
+        ("is_less = ", r#""a""#, None),
         (r#"update({"method""#, r#""a""#, None),
         (r#"literal = fields.Selection([("a""#, r#""A""#, None),
         ("STATES = [", r#""draft""#, None),
@@ -63,6 +71,11 @@ pub fn test_selection_values(mut session: SessionInfo) {
         (r#"literal = fields.Selection([("a""#, r#""a""#, vec![target(&fixture, r#"literal = fields.Selection([("a""#, r#"("a", "A")"#)]),
         ("selection_add=[", r#""a""#, vec![]),
         (r#""ilike""#, r#""a""#, vec![]),
+        // Compared or assigned
+        ("is_keyword = ", r#""a""#, vec![target(&fixture, "keyword = fields.Selection(selection=", r#"("a", "A")"#)]),
+        ("is_parent = ", r#""a""#, vec![target(&fixture, r#"literal = fields.Selection([("a""#, r#"("a", "A")"#)]),
+        ("self.parent_id.keyword = ", r#""a""#, vec![target(&fixture, "keyword = fields.Selection(selection=", r#"("a", "A")"#)]),
+        ("is_less = ", r#""a""#, vec![]),
     ];
     for (anchor, needle, expected) in definitions {
         let mut found: Vec<String> = fixture.definition(&mut session, at(anchor, needle)).iter()
