@@ -357,6 +357,7 @@ impl<'a, 'b, 's> SemanticTokenVisitor<'a, 'b, 's> {
             },
             StringResolution::Model(_) => self.push_raw(range, TokType::Class as u32, 0),
             StringResolution::Module(_) => self.push_raw(range, TokType::Namespace as u32, 0),
+            StringResolution::SelectionValue { .. } => self.push_raw(range, TokType::EnumMember as u32, 0),
             StringResolution::XmlId(records) => {
                 // Color as class only where definition can also jump (record has a file).
                 if records.iter().any(|&record| self.session.st().get_file(record.into()).is_some()) {

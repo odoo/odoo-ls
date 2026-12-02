@@ -730,7 +730,7 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
         if let Some(special_expected_type) =
             SpecialArg::classify_call_argument(session, callable_sym, param, keyword_name).and_then(
                 |special_arg| {
-                    expected_type_of(session, special_arg, model, callable_sym, expr_call, scope)
+                    expected_type_of(session, special_arg, model, callable_sym, expr_call, value, scope)
                 },
             )
         {
@@ -760,13 +760,14 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
 }
 
 /// Returns the expected type of a string in the special argument `special_arg` of `callable_sym`,
-/// called on `model`. `scope` is where `expr_call` is.
+/// called on `model`. `arg_value` is the argument, and `scope` is where `expr_call` is.
 fn expected_type_of(
     session: &mut SessionInfo,
     special_arg: SpecialArg,
     model: Option<ModelSymbolKey>,
     callable_sym: SymbolKey,
     expr_call: &ruff_python_ast::ExprCall,
+    arg_value: &Expr,
     scope: SymbolKey,
 ) -> Option<ExpectedType> {
     match special_arg {
@@ -786,6 +787,10 @@ fn expected_type_of(
         SpecialArg::Field(FieldParam::SelectionDefault) => Some(ExpectedType::SELECTION_DEFAULT(
             selection::call_values(session, &expr_call.arguments, scope),
         )),
+        // The name of a method, not the keys of a list: they are declared, not auto-completed
+        SpecialArg::Field(FieldParam::SelectionValues) => {
+            arg_value.is_string_literal_expr().then_some(ExpectedType::METHOD_NAME)
+        }
         SpecialArg::RecordValuesList => model.map(ExpectedType::RECORD_VALUES_LIST),
         SpecialArg::RecordValues => model.map(ExpectedType::RECORD_VALUES),
     }

@@ -1,6 +1,7 @@
+use crate::core::selection::{self, MergedSelection};
 use crate::core::symbols::symbol_keys::{ModuleKey, SymbolKey};
 use ruff_python_ast::{Expr, ExprCall, ExprStringLiteral};
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextRange};
 
 use crate::threads::SessionInfo;
 
@@ -23,6 +24,10 @@ pub enum FieldParam {
     ModelMethod,
     /// The default of a Selection field, one of its values, e.g. `default='draft'`
     SelectionDefault,
+    /// The values of a Selection or Reference field: `(key, label)` tuples, e.g.
+    /// `selection=[('draft', 'Draft')]`, or the name of a method returning them, e.g.
+    /// `selection='_get_states'`
+    SelectionValues,
 }
 
 impl FieldParam {
@@ -35,13 +40,20 @@ impl FieldParam {
                 Expr::Tuple(tuple) => tuple.elts.iter().any(|item| item.range() == string.range),
                 _ => false,
             },
-            // Otherwise the value is the string itself,
-            // so the items of e.g. `selection=[('key', 'Label')]` are not matched
-            _ => {
-                matches!(arg_value, Expr::StringLiteral(value_string) if value_string.range == string.range)
+            // A key, or the name of a method
+            FieldParam::SelectionValues => {
+                selection::declared_value(arg_value, string).is_some()
+                    || is_value(arg_value, string)
             }
+            // Otherwise the value is the string itself
+            _ => is_value(arg_value, string),
         }
     }
+}
+
+/// Whether `arg_value` is `string` itself.
+fn is_value(arg_value: &Expr, string: &ExprStringLiteral) -> bool {
+    matches!(arg_value, Expr::StringLiteral(value_string) if value_string.range == string.range)
 }
 
 /// The comodel given to a relational field class.
@@ -85,13 +97,47 @@ fn find_inverse_name_field_symbol(
         .collect()
 }
 
-/// Resolve `string` given to the field class parameter `field_param`.
+/// The methods of the enclosing model named `string`.
+fn model_methods_by_name(
+    session: &mut SessionInfo,
+    scope: SymbolKey,
+    from_module: Option<ModuleKey>,
+    string: &ExprStringLiteral,
+) -> Option<Vec<(SymbolKey, TextRange)>> {
+    let model = model_members::enclosing_model(session, scope)?;
+    Some(
+        model_members::find_methods(session, model, from_module, string.value.to_str())
+            .into_iter()
+            .map(|symbol| (symbol, string.range))
+            .collect(),
+    )
+}
+
+/// Resolve `string`, the value of the Selection field of the enclosing model whose call holds the
+/// expression at `range`, see `selection::field_declaring_at`.
+/// The values are merged over the model, so an extension can default to a base value.
+fn declared_selection_value(
+    session: &mut SessionInfo,
+    scope: SymbolKey,
+    from_module: Option<ModuleKey>,
+    range: TextRange,
+    string: &ExprStringLiteral,
+) -> Option<StringResolution> {
+    let model = model_members::enclosing_model(session, scope)?;
+    let field = selection::field_declaring_at(session, model.as_class_key()?, range)?;
+    let field_name = session.st()[field].name.clone();
+    let selection = MergedSelection::from_field_path(session, model, &field_name, from_module)?;
+    StringResolution::from_merged_selection(selection, model, &field_name, string.value.to_str())
+}
+
+/// Resolve `string` given to the field class parameter `field_param`, in the argument `arg_value`.
 pub(super) fn resolve_field_param(
     session: &mut SessionInfo,
     scope: SymbolKey,
     from_module: Option<ModuleKey>,
     string: &ExprStringLiteral,
     call_expr: &ExprCall,
+    arg_value: &Expr,
     field_param: FieldParam,
     pick: SegmentPick,
 ) -> Option<StringResolution> {
@@ -111,14 +157,24 @@ pub(super) fn resolve_field_param(
                 .map(|symbol| (symbol, string.range))
                 .collect()
         }
-        FieldParam::ModelMethod => {
-            let model = model_members::enclosing_model(session, scope)?;
-            model_members::find_methods(session, model, from_module, string.value.to_str())
-                .into_iter()
-                .map(|symbol| (symbol, string.range))
-                .collect()
+        FieldParam::ModelMethod => model_methods_by_name(session, scope, from_module, string)?,
+        FieldParam::SelectionDefault => {
+            return declared_selection_value(session, scope, from_module, string.range, string);
         }
-        FieldParam::SelectionDefault => return None,
+        FieldParam::SelectionValues => match selection::declared_value(arg_value, string) {
+            Some(declared) => {
+                // Declared selection value found
+                return declared_selection_value(
+                    session,
+                    scope,
+                    from_module,
+                    declared.range(),
+                    string,
+                );
+            }
+            // Not a selection value, check if it is a model method
+            None => model_methods_by_name(session, scope, from_module, string)?,
+        },
     };
     StringResolution::from_members(member_results)
 }
