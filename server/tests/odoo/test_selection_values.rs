@@ -7,6 +7,7 @@ use crate::common::Fixture;
 
 /// Hover and go to definition on a value of a Selection field: in a dict of values, a domain, the
 /// `default` of the field, the key of a value the field declares, a comparison or an assignment.
+/// Also when the record can be of two models, and on a plain class.
 pub fn test_selection_values(mut session: SessionInfo) {
     let models_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/addons/module_1/models");
     let fixture = Fixture::open(&mut session, &models_path.join("selection_model.py").sanitize());
@@ -38,6 +39,13 @@ pub fn test_selection_values(mut session: SessionInfo) {
         ("is_parent = ", r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         (r#"self.literal = "a""#, r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         ("self.parent_id.keyword = ", r#""a""#, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
+        // A record of one of two models, only one of which has the field
+        ("is_union = ", r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        // A plain class, not a model
+        ("return self.state == ", r#""draft""#, Some(format!("`draft`: Draft{lb}Selection value of `state`"))),
+        // A record of either of two models, both of which have the field: the model it is a value of
+        ("is_both = ", r#""x""#, Some(format!("`x`: X{lb}Selection value of `literal` on `pygls.tests.selection_other`"))),
+        ("is_both_second = ", r#""b""#, Some(format!("`b`: B{lb}Selection value of `literal` on {model}"))),
         // Declared by `selection`, by position or keyword, or by `selection_add`
         (r#"literal = fields.Selection([("a""#, r#""a""#, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         ("keyword = fields.Selection(selection=", r#""a""#, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
@@ -76,6 +84,11 @@ pub fn test_selection_values(mut session: SessionInfo) {
         ("is_parent = ", r#""a""#, vec![target(&fixture, r#"literal = fields.Selection([("a""#, r#"("a", "A")"#)]),
         ("self.parent_id.keyword = ", r#""a""#, vec![target(&fixture, "keyword = fields.Selection(selection=", r#"("a", "A")"#)]),
         ("is_less = ", r#""a""#, vec![]),
+        // A record of one of two models, and a plain class
+        ("is_union = ", r#""a""#, vec![target(&fixture, r#"literal = fields.Selection([("a""#, r#"("a", "A")"#)]),
+        ("return self.state == ", r#""draft""#, vec![target(&fixture, r#"state = fields.Selection([("draft""#, r#"("draft", "Draft")"#)]),
+        ("is_both = ", r#""x""#, vec![target(&fixture, r#"literal = fields.Selection([("x""#, r#"("x", "X")"#)]),
+        ("is_both_second = ", r#""b""#, vec![target(&fixture, r#"literal = fields.Selection([("a""#, r#"("b", "B")"#)]),
     ];
     for (anchor, needle, expected) in definitions {
         let mut found: Vec<String> = fixture.definition(&mut session, at(anchor, needle)).iter()

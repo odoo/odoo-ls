@@ -353,6 +353,12 @@ fn check_selection_value_tokens(selection: &TokenFile) {
     check(selection, 46, "\"a\"", Some((ENUM_MEMBER, &[])));
     check(selection, 48, "\"a\"", Some((ENUM_MEMBER, &[])));
     check(selection, 49, "\"a\"", Some((ENUM_MEMBER, &[])));
+    // A record of one of two models, and a plain class
+    check(selection, 61, "\"a\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 69, "\"draft\"", Some((ENUM_MEMBER, &[])));
+    // A record of either of two models, both of which have the field
+    check(selection, 82, "\"x\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 83, "\"b\"", Some((ENUM_MEMBER, &[])));
     // Not an equality operator, values odoo-ls can't read, a label, or a constant
     check(selection, 39, "\"a\"", None);
     check(selection, 47, "\"a\"", None);
