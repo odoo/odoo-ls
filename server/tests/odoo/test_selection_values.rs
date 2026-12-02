@@ -62,7 +62,7 @@ impl Fixture {
 }
 
 /// Hover and go to definition on a value of a Selection field: in a dict of values, a domain, the
-/// `default` of the field, or the key of a value the field declares.
+/// `default` of the field, the key of a value the field declares, a comparison or an assignment.
 #[test]
 fn test_selection_values() {
     let (mut odoo, config) = common::setup_server(true);
@@ -81,12 +81,20 @@ fn test_selection_values() {
         (38, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `parent_id.literal` on {model}"))),
         (22, "\"draft\"", 0, Some(format!("`draft`: Draft{lb}Selection value of `constant_default` on {model}"))),
         (55, "\"c\"", 1, Some(format!("`c`: C{lb}Selection value of `literal` on {model}"))),
+        // Compared or assigned
+        (43, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        (44, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
+        (45, "\"a\"", 1, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        (46, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        (48, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        (49, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
         // Declared by `selection`, by position or keyword, or by `selection_add`
         (12, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         (13, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
         (55, "\"c\"", 0, Some(format!("`c`: C{lb}Selection value of `literal` on {model}"))),
         // Not an equality operator, values odoo-ls can't read, a label, or a constant
         (39, "\"a\"", 0, None),
+        (47, "\"a\"", 0, None),
         (32, "\"a\"", 0, None),
         (12, "\"A\"", 0, None),
         (5, "\"draft\"", 0, None),
@@ -116,6 +124,11 @@ fn test_selection_values() {
         (12, "\"a\"", 0, &["selection_model.py:12:33"]),
         (55, "\"a\"", 0, &[]),
         (39, "\"a\"", 0, &[]),
+        // Compared or assigned
+        (44, "\"a\"", 0, &["selection_model.py:13:43"]),
+        (46, "\"a\"", 0, &["selection_model.py:12:33"]),
+        (49, "\"a\"", 0, &["selection_model.py:13:43"]),
+        (47, "\"a\"", 0, &[]),
     ];
     for (line, needle, occurrence, expected) in definitions {
         assert_eq!(
