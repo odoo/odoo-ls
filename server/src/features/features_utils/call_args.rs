@@ -34,9 +34,9 @@ pub(super) fn resolve_call_argument(
     let Some(argument) = find_argument(&call_expr.arguments, string) else {
         return StringResolutionLookup::NotResolved;
     };
-    let (_, value, keyword_name) = argument;
+    let (_, arg_value, keyword_name) = argument;
     if keyword_name
-        .is_some_and(|name| !SpecialArg::can_be_special_keyword(session, name, value, string))
+        .is_some_and(|name| !SpecialArg::can_be_special_keyword(session, name, arg_value, string))
     {
         return StringResolutionLookup::NotResolved;
     }
@@ -149,7 +149,7 @@ fn resolve_string_argument(
     from_module: Option<ModuleKey>,
     string: &ExprStringLiteral,
     call_expr: &ExprCall,
-    (arg_index, value, keyword_name): (usize, &Expr, Option<&str>),
+    (arg_index, arg_value, keyword_name): (usize, &Expr, Option<&str>),
     callable: &EvaluationSymbolWeak,
     callable_sym: SymbolKey,
     pick: SegmentPick,
@@ -173,7 +173,7 @@ fn resolve_string_argument(
         arg_index,
     );
     let Some(special_arg) = SpecialArg::classify_call_argument(session, callable_sym, param, keyword_name)
-        .filter(|special_arg| special_arg.is_in_value(value, string))
+        .filter(|special_arg| special_arg.is_in_value(arg_value, string))
     else {
         return StringResolutionLookup::NotResolved;
     };
