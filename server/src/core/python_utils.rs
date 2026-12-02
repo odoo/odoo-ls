@@ -289,3 +289,19 @@ pub fn compared_attribute(
             _ => None,
         })
 }
+
+/// Returns the string literal expressions `op` compares a field to in `operand`:
+/// the string itself for `==` and `!=`, the strings of a list, tuple or set for `in` and `not in`.
+pub fn compared_strings(op: CmpOp, operand: &Expr) -> Vec<&ExprStringLiteral> {
+    let items = match (op, operand) {
+        (CmpOp::Eq | CmpOp::NotEq, Expr::StringLiteral(string)) => return vec![string],
+        (CmpOp::In | CmpOp::NotIn, Expr::List(list)) => &list.elts,
+        (CmpOp::In | CmpOp::NotIn, Expr::Tuple(tuple)) => &tuple.elts,
+        (CmpOp::In | CmpOp::NotIn, Expr::Set(set)) => &set.elts,
+        _ => return vec![],
+    };
+    items
+        .iter()
+        .filter_map(Expr::as_string_literal_expr)
+        .collect()
+}

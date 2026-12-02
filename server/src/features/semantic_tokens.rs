@@ -398,6 +398,12 @@ impl<'a, 'b, 's> Visitor<'a> for SemanticTokenVisitor<'a, 'b, 's> {
                 self.string_ctx = prev;
                 return;
             }
+            Expr::Compare(compare) => {
+                let prev = self.string_ctx.replace(StringContext::Comparison(compare));
+                walk_expr(self, expr);
+                self.string_ctx = prev;
+                return;
+            }
             Expr::Dict(dict) if self.in_manifest => {
                 // Skip dictionary keys in manifest, only visit values
                 for value in dict.iter_values() {
@@ -432,8 +438,8 @@ impl<'a, 'b, 's> Visitor<'a> for SemanticTokenVisitor<'a, 'b, 's> {
     }
 
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
-        // Expose the statement context (i.e. `_order = "..."`) to its string value.
-        let Some((ctx, _)) = StringContext::try_to_model_order(stmt) else {
+        // Expose the statement context (i.e. `_order = "..."` or `rec.state = "..."`) to its string value.
+        let Some((ctx, _)) = StringContext::from_assignment(stmt) else {
             walk_stmt(self, stmt);
             return;
         };
