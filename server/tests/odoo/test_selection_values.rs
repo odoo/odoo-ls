@@ -63,6 +63,7 @@ impl Fixture {
 
 /// Hover and go to definition on a value of a Selection field: in a dict of values, a domain, the
 /// `default` of the field, the key of a value the field declares, a comparison or an assignment.
+/// Also when the record can be of two models, and on a plain class.
 #[test]
 fn test_selection_values() {
     let (mut odoo, config) = common::setup_server(true);
@@ -88,6 +89,13 @@ fn test_selection_values() {
         (46, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         (48, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         (49, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
+        // A record of one of two models, only one of which has the field
+        (61, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
+        // A plain class, not a model
+        (69, "\"draft\"", 0, Some(format!("`draft`: Draft{lb}Selection value of `state`"))),
+        // A record of either of two models, both of which have the field: the model it is a value of
+        (82, "\"x\"", 0, Some(format!("`x`: X{lb}Selection value of `literal` on `pygls.tests.selection_other`"))),
+        (83, "\"b\"", 0, Some(format!("`b`: B{lb}Selection value of `literal` on {model}"))),
         // Declared by `selection`, by position or keyword, or by `selection_add`
         (12, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `literal` on {model}"))),
         (13, "\"a\"", 0, Some(format!("`a`: A{lb}Selection value of `keyword` on {model}"))),
@@ -129,6 +137,11 @@ fn test_selection_values() {
         (46, "\"a\"", 0, &["selection_model.py:12:33"]),
         (49, "\"a\"", 0, &["selection_model.py:13:43"]),
         (47, "\"a\"", 0, &[]),
+        // A record of one of two models, and a plain class
+        (61, "\"a\"", 0, &["selection_model.py:12:33"]),
+        (69, "\"draft\"", 0, &["selection_model.py:66:31"]),
+        (82, "\"x\"", 0, &["selection_model.py:76:33"]),
+        (83, "\"b\"", 0, &["selection_model.py:12:45"]),
     ];
     for (line, needle, occurrence, expected) in definitions {
         assert_eq!(
