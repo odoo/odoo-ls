@@ -32,6 +32,7 @@ pub mod ols03014_record_values;
 pub mod ols03028;
 pub mod ols03029;
 pub mod ols03030_selection_values;
+pub mod ols03030_selection_edge_cases;
 pub mod ols03301;
 pub mod ols03302;
 pub mod ols04000_1_to_20;

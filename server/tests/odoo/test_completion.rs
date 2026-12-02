@@ -264,7 +264,7 @@ fn test_selection_value_completion(session: &mut SessionInfo) {
 
     let mut failures = vec![];
     // (text right before the cursor, labels that must be offered, labels that must not)
-    let cases: [(&str, &[&str], &[&str]); 18] = [
+    let cases: [(&str, &[&str], &[&str]); 22] = [
         // The values of the declaration, and of `selection_add` in an extension
         (r#"self.write({"literal": ""#, &["a", "b", "c"], &[]),
         (r#"self.write({"keyword": ""#, &["a"], &["b", "c"]),
@@ -292,6 +292,12 @@ fn test_selection_value_completion(session: &mut SessionInfo) {
         // Assigned
         (r#"self.literal = ""#, &["a", "b", "c"], &[]),
         (r#"self.parent_id.keyword = ""#, &["a"], &["b", "c"]),
+        // A record of either of two models, both of which have the field, alone or in a tuple
+        (r#"is_both = record.literal == ""#, &["x", "a", "b", "c"], &[]),
+        (r#"is_both_in = record.literal in ("x", ""#, &["x", "a", "b", "c"], &[]),
+        // A call on a record of either of two models, both of which have the field
+        (r#"record.write({"literal": ""#, &["x", "a", "b", "c"], &[]),
+        (r#"record.search([("literal", "=", ""#, &["x", "a", "b", "c"], &[]),
     ];
     for (before_cursor, offered, not_offered) in cases {
         let (line, text) = content.lines().enumerate().find(|(_, text)| text.contains(before_cursor)).unwrap();
