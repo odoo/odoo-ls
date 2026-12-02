@@ -16,6 +16,7 @@ mod test_ls;
 mod test_module_lifecycle;
 mod test_object_members;
 mod test_references;
+mod test_selection_values;
 mod test_semantic_tokens;
 mod test_start_server;
 mod test_xml_fields;
@@ -41,7 +42,7 @@ use crate::{
         test_object_members_completion, test_selection_field_method_completion,
         test_order_completion_annotated, test_order_completion_by_word, test_order_completion_outside_model,
         test_order_completion_with_escape, test_order_kwarg_completion,
-        test_selection_value_completion,
+        test_selection_list_completion, test_selection_value_completion,
     },
     test_controller::{test_request_env_definition, test_request_env_subscript, test_request_type_hover},
     test_env_attributes::{test_env_attributes_resolve, test_env_user_through_variable_resolves},
@@ -61,6 +62,7 @@ use crate::{
         test_no_false_positives_from_res_lang_csv,
     },
     test_ls::test_structure,
+    test_selection_values::test_selection_values,
     test_xml_fields::{test_xml_fields_def_hover_completion, test_xml_fields_diagnostics},
     test_xml_id_completion::test_xml_id_completion,
     test_references::test_references,
@@ -119,6 +121,7 @@ fn test_get_symbol() {
         &test_inherits_of_mixin_xml,
         &test_object_members_on_model,
         &test_model_order_fields,
+        &test_selection_values,
     ]);
 }
 
@@ -154,6 +157,7 @@ fn test_features() {
         &test_call_argument_two_models_completion,
         &test_domain_item_expression_completion,
         &test_selection_value_completion,
+        &test_selection_list_completion,
         &test_init_storage_kwarg_method_completion,
         &test_lambda_is_not_a_member,
         &test_ext_symbols_completion,

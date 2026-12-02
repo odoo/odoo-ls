@@ -8,6 +8,7 @@ use odoo_ls_server::utils::PathSanitizer;
 use crate::common::{semantic_tokens, Fixture, Tok};
 
 const CLASS: SemanticTokenType = SemanticTokenType::CLASS;
+const ENUM_MEMBER: SemanticTokenType = SemanticTokenType::ENUM_MEMBER;
 const FUNCTION: SemanticTokenType = SemanticTokenType::FUNCTION;
 const METHOD: SemanticTokenType = SemanticTokenType::METHOD;
 const NAMESPACE: SemanticTokenType = SemanticTokenType::NAMESPACE;
@@ -30,6 +31,8 @@ pub fn test_semantic_tokens_python(mut session: SessionInfo) {
     let manifest = TokenFile::load(&mut session, &module.join("__manifest__.py").sanitize());
 
     let calls = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_calls.py").sanitize());
+    let selection = TokenFile::load(&mut session, &Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests").join("data").join("addons").join("module_1").join("models").join("selection_model.py").sanitize());
 
     let order_source = Fixture::open(&mut session, &module.parent().unwrap().join("module_for_diagnostics").join("models").join("model_order.py").sanitize());
     let order = TokenFile::of(&order_source, &mut session);
@@ -52,6 +55,7 @@ pub fn test_semantic_tokens_python(mut session: SessionInfo) {
     check_import_shim_tokens(&main);
     check_manifest_module_strings(&manifest);
     check_call_context_tokens(&calls);
+    check_selection_value_tokens(&selection);
     check_concatenated_field_path_tokens(&main);
     check_quoted_field_path_tokens(&main);
     check_escaped_field_path_tokens(&main);
@@ -330,6 +334,26 @@ fn check_call_context_tokens(calls: &TokenFile) {
     check(calls, 70, "'name'", Some((PROPERTY, &[])));
     check(calls, 71, "'other_id'", Some((PROPERTY, &[])));
     check(calls, 72, "'total'", Some((PROPERTY, &[])));
+}
+
+/// A known value of a Selection field is an `enumMember` over the whole literal, quotes included: in
+/// a dict of values, a domain leaf comparing with an equality operator, the `default` of the field,
+/// or the key of a value it declares.
+fn check_selection_value_tokens(selection: &TokenFile) {
+    check(selection, 29, "\"a\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 31, "\"imported\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 36, "\"a\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 38, "\"a\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 22, "\"draft\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 12, "\"a\"", Some((ENUM_MEMBER, &[])));
+    check(selection, 13, "\"a\"", Some((ENUM_MEMBER, &[])));
+    // Not an equality operator, values odoo-ls can't read, a label, or a constant
+    check(selection, 39, "\"a\"", None);
+    check(selection, 32, "\"a\"", None);
+    check(selection, 12, "\"A\"", None);
+    check(selection, 5, "\"draft\"", None);
+    // The keys of a Reference field are models
+    check(selection, 19, "\"res.partner\"", Some((CLASS, &[])));
 }
 
 /// The semantic tokens of one file, next to its source lines so assertions can name an
