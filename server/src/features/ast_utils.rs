@@ -2,6 +2,7 @@ use crate::constants::{BuildSteps, SymType};
 use crate::core::build_scheduler::BuildScheduler;
 use crate::core::evaluation::{AnalyzeAstResult, Evaluation, ExprOrIdent};
 use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
+use crate::core::python_utils;
 use crate::core::symbols::symbol_keys::{SourceFileKey, SymbolKey};
 use crate::core::import_resolver::{resolve_from_stmt, resolve_import_stmt};
 use crate::features::node_index_ast::IndexedModule;
@@ -9,7 +10,7 @@ use crate::threads::SessionInfo;
 use crate::S;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt, walk_alias, walk_except_handler, walk_parameter, walk_keyword, walk_pattern_keyword, walk_type_param, walk_pattern};
-use ruff_python_ast::{Alias, AtomicNodeIndex, ExceptHandler, Expr, ExprCall, ExprStringLiteral, Identifier, Keyword, Parameter, Pattern, PatternKeyword, Stmt, StringLiteral, TypeParam};
+use ruff_python_ast::{Alias, AtomicNodeIndex, ExceptHandler, Expr, ExprAttribute, ExprCall, ExprCompare, ExprStringLiteral, Identifier, Keyword, Parameter, Pattern, PatternKeyword, Stmt, StringLiteral, TypeParam};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use tracing::warn;
 
@@ -234,28 +235,36 @@ pub enum StringContext<'a> {
     /// Whether the current expression is a string expression under an (annotated) assign statement setting `_order`
     ///  i.e. `_order = "..."` or `_order: str = "..."`
     ModelOrder,
+    /// The innermost comparison whose operands contain the string, e.g. `rec.state == 'draft'`
+    Comparison(&'a ExprCompare),
+    /// The string `value` assigned to the attribute `target`, e.g. `rec.state = 'draft'`
+    AssignedValue {
+        target: &'a ExprAttribute,
+        value: &'a ExprStringLiteral,
+    },
 }
 
 impl<'a> StringContext<'a> {
-    /// Try to find a `CallArgument` `StringContext` at the current statement
-    /// Looks for an (annotated) assignment to `_order` with the value being a string literal
-    /// Returns the `StringContext::ModelOrder` value, alongside the string expression
-    pub fn try_to_model_order(stmt: &Stmt) -> Option<(Self, &ExprStringLiteral)> {
+    /// Returns the `StringContext` of the string literal assigned by `stmt`, an (annotated) assignment,
+    /// with the string: `ModelOrder` for `_order = "..."`, `AssignedValue` for an attribute,
+    /// e.g. `rec.state = "..."`.
+    pub fn from_assignment(stmt: &'a Stmt) -> Option<(Self, &'a ExprStringLiteral)> {
         let (target, value) = match stmt {
-            Stmt::Assign(assign) => match assign.targets.as_slice() {
-                [target] => (target, assign.value.as_ref()),
-                _ => return None,
-            },
-            Stmt::AnnAssign(assign) => (assign.target.as_ref(), assign.value.as_deref()?),
+            Stmt::Assign(assign) => {
+                python_utils::try_get_single_target_string(&assign.targets, Some(&assign.value))?
+            }
+            Stmt::AnnAssign(assign) => python_utils::try_get_single_target_string(
+                std::slice::from_ref(assign.target.as_ref()),
+                assign.value.as_deref(),
+            )?,
             _ => return None,
         };
-        if let Expr::StringLiteral(expr) = value
-            && let Expr::Name(name) = target
-            && name.id == "_order"
-        {
-            return Some((StringContext::ModelOrder, expr));
-        }
-        None
+        let string_ctx = match target {
+            Expr::Name(name) if name.id == "_order" => StringContext::ModelOrder,
+            Expr::Attribute(target) => StringContext::AssignedValue { target, value },
+            _ => return None,
+        };
+        Some((string_ctx, value))
     }
 }
 
@@ -294,6 +303,9 @@ impl<'a> Visitor<'a> for ExprFinderVisitor<'a> {
                 && expr_call.arguments.range().contains(self.offset)
             {
                 self.string_ctx = Some(StringContext::CallArgument(expr_call));
+            }
+            if let Expr::Compare(compare) = expr {
+                self.string_ctx = Some(StringContext::Comparison(compare));
             }
             walk_expr(self, expr);
             if self.expr.is_none() {
@@ -402,7 +414,7 @@ impl<'a> Visitor<'a> for ExprFinderVisitor<'a> {
         if self.expr.is_some(){
             return;
         }
-        self.string_ctx = match StringContext::try_to_model_order(stmt) {
+        self.string_ctx = match StringContext::from_assignment(stmt) {
             Some((ctx, expr)) if expr.range().contains(self.offset) => Some(ctx),
             _ => None,
         };

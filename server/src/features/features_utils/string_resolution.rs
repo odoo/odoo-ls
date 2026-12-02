@@ -9,6 +9,7 @@ use crate::features::ast_utils::StringContext;
 use crate::oyarn;
 use crate::threads::SessionInfo;
 
+use super::attribute_values::{resolve_assigned_value, resolve_compared_value};
 use super::call_args::resolve_call_argument;
 use super::order::{find_order_fields, order_model_class};
 
@@ -114,6 +115,12 @@ pub(super) fn resolve_string_in_context(
                 string,
                 pick,
             ))
+        }
+        StringContext::Comparison(compare) => {
+            resolve_compared_value(session, file_symbol, from_module, string, compare)
+        }
+        StringContext::AssignedValue { target, value } => {
+            resolve_assigned_value(session, file_symbol, from_module, string, target, value)
         }
     }
 }
