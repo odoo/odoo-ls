@@ -105,6 +105,19 @@ impl GotoUtils {
                     });
                 }
             }
+            StringResolution::SelectionValue { declarations, .. } => {
+                let origin_selection_range = Some(FileMgr::text_range_to_range(session, &path, string_range));
+                for (holder, range) in declarations {
+                    let Some(file) = session.st().get_file(holder) else {
+                        continue;
+                    };
+                    let uri = session.st().file_path(file).to_string();
+                    sources.push(GotoSource {
+                        source: GotoSourceType::Location { uri, range },
+                        origin_selection_range,
+                    });
+                }
+            }
         }
     }
 

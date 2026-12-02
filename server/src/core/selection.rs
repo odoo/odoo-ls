@@ -8,7 +8,9 @@ use crate::{
         symbols::{
             SymbolTable,
             storage::{FileContentParent, xml::xml_field_symbol::XmlFieldName},
-            symbol_keys::{ModelSymbolKey, ModuleKey, SymbolKey, VariableKey, Wk, XmlRecordKey},
+            symbol_keys::{
+                ClassKey, ModelSymbolKey, ModuleKey, SymbolKey, VariableKey, Wk, XmlRecordKey,
+            },
         },
     },
     oyarn,
@@ -16,7 +18,7 @@ use crate::{
     utils::HashSet,
 };
 
-use ruff_python_ast::{Arguments, Expr};
+use ruff_python_ast::{Arguments, Expr, ExprStringLiteral};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 /// Domain operators testing whether a field equals one of the values, e.g. `('state', 'in', ['draft'])`.
@@ -128,6 +130,84 @@ pub fn call_values(
         merge.add(session, &declared, None);
     }
     merge.values
+}
+
+/// Returns the field path (nested field name) of the leaf of `domain`.
+/// If `string` is the compared value (right side), and the operator is one of
+/// `EQUALITY_OPERATORS`.
+/// The value of the leaf is `string`, or a list or tuple holding it.
+/// e.g. `state` for `'draft'` in `[('state', 'in', ['draft'])]`
+pub fn find_compared_field_path<'a>(
+    domain: &'a Expr,
+    string: &ExprStringLiteral,
+) -> Option<&'a ExprStringLiteral> {
+    sequence_items(domain)?.iter().find_map(|leaf| {
+        let [
+            Expr::StringLiteral(path),
+            Expr::StringLiteral(operator),
+            value,
+        ] = sequence_items(leaf)?
+        else {
+            return None;
+        };
+        let values = sequence_items(value).unwrap_or(std::slice::from_ref(value));
+        (EQUALITY_OPERATORS.contains(&operator.value.to_str())
+            && values.iter().any(|value| value.range() == string.range))
+        .then_some(path)
+    })
+}
+
+/// Returns the selection declared value (`(key, label)` tuple of the list or tuple `argument`) whose key is `string`.
+/// e.g. `('draft', 'Draft')` for `'draft'` in `[('draft', 'Draft')]`
+pub fn declared_value<'a>(argument: &'a Expr, string: &ExprStringLiteral) -> Option<&'a Expr> {
+    sequence_items(argument)?.iter().find(|item| {
+        matches!(sequence_items(item), Some([Expr::StringLiteral(key), _]) if key.range == string.range)
+    })
+}
+
+/// Returns the Selection field of `class` whose call holds the expression at `range`:
+/// where this expression is its `default`, or a `(key, label)` tuple of its `selection` or `selection_add`.
+pub fn field_declaring_at(
+    session: &mut SessionInfo,
+    class: ClassKey,
+    range: TextRange,
+) -> Option<VariableKey> {
+    let st = session.st();
+    let variables = st
+        .all_symbols(class.into())
+        .into_iter()
+        .filter_map(|symbol| match symbol {
+            SymbolKey::Variable(variable) => Some(variable),
+            _ => None,
+        })
+        // The field's evaluation has the range of its call, so only follow the variables holding it
+        .filter(|&variable| {
+            st[variable].evaluations.iter().any(|evaluation| {
+                evaluation
+                    .range
+                    .is_some_and(|call_range| call_range.contains_range(range))
+            })
+        })
+        .collect::<Vec<_>>();
+    variables.into_iter().find(|&variable| {
+        let contexts = selection_field_contexts(session, variable);
+        contexts
+            .iter()
+            .flat_map(Context::iter)
+            .any(|entry| match entry {
+                (ContextKey::SelectionDefaultArgRange, ContextValue::RANGE(default_range)) => {
+                    *default_range == range
+                }
+                // The values of a constant have their ranges in its file
+                (
+                    ContextKey::SelectionValues | ContextKey::SelectionAdd,
+                    ContextValue::SELECTION(DeclaredSelection::Known(values, None)),
+                ) => values
+                    .iter()
+                    .any(|SelectionValue(_, _, value_range)| *value_range == range),
+                _ => false,
+            })
+    })
 }
 
 /// The values of a Selection field, merged from all its declarations.
