@@ -70,6 +70,27 @@ mod tests {
     use lsp_server::Message;
     use serde_json::Value;
 
+    #[test]
+    fn no_unused_expressions_allows_ternary_and_short_circuit_with_calls() {
+        let linter = default_linter();
+        let flags_unused_expression = |source: &str| {
+            parse_js_inner(source, "/mod/static/src/x.js", Some(&linter)).lint_diagnostics.iter()
+                .any(|d| d.code.to_string() == "eslint(no-unused-expressions)")
+        };
+        assert!(flags_unused_expression("c ? a : b;"));
+        assert!(!flags_unused_expression("c ? a() : b();"));
+        assert!(flags_unused_expression("a && b;"));
+        assert!(!flags_unused_expression("a && b();"));
+        assert!(!flags_unused_expression("a || b();"));
+    }
+
+    #[test]
+    fn no_useless_spread_is_off() {
+        let linter = default_linter();
+        let parsed = parse_js_inner("for (const node of [...nodes]) { node.remove(); }", "/mod/static/src/x.js", Some(&linter));
+        assert!(!parsed.lint_diagnostics.iter().any(|d| d.code.to_string() == "unicorn(no-useless-spread)"));
+    }
+
     const VALID_CONFIG: &str = r#"{"rules": {"no-unused-expressions": "warn"}}"#;
 
     fn write_config(temp: &TempDir, contents: &str) -> String {

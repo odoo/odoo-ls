@@ -1,2 +1,12 @@
 {
+  "rules": {
+    "no-unused-expressions": [
+      "warn",
+      {
+        "allowTernary": true,
+        "allowShortCircuit": true
+      }
+    ],
+    "unicorn/no-useless-spread": "off"
+  }
 }
