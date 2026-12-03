@@ -36,49 +36,40 @@ impl ModuleSymbol {
         let mut res = vec![];
         let ast = py_ast.get_stmts();
         if ast.len() != 1 || !matches!(ast.first(), Some(Stmt::Expr(expr)) if expr.value.is_dict_expr()) {
-            // @todo: decide the range in which to display diag (original one was ((0, 0), (0, 1)))
             res.extend(create_diag(session, DiagnosticCode::OLS04001, &[], TextRange::default()));
             return res;
         }
         let mut visited_keys = HashSet::default();
         let dict = &ast[0].as_expr_stmt().unwrap().value.clone().dict_expr().unwrap();
-        for (index, key) in dict.iter_keys().enumerate() {
-            match key {
-                Some(key) => {
-                    let value = &dict.items.get(index).unwrap().value;
-                    match key {
-                        Expr::StringLiteral(key_literal) => {
-                            let key_str = key_literal.value.to_str();
-                            if visited_keys.contains(key_str) {
-                                res.extend(create_diag(session, DiagnosticCode::OLS04002, &[], key_literal.range));
-                            }
-                            visited_keys.insert(key_str);
-                            if key_str == "name" {
-                                ModuleSymbol::load_manifest_name(session, module_key, &mut res, key_literal, value);
-                            } else if key_str == "depends" {
-                                ModuleSymbol::load_manifest_depends(session, module_key, &mut res, key_literal, value);
-                            } else if key_str == "data" || key_str == "demo" {
-                                ModuleSymbol::load_manifest_data(session, module_key, &mut res, key_literal, value, false);
-                            } else if key_str == "other_files" {
-                                ModuleSymbol::load_manifest_data(session, module_key, &mut res, key_literal, value, true);
-                            } else if key_str == "assets" {
-                                ModuleSymbol::load_manifest_assets(session, &mut res, key_literal, value);
-                            } else if key_str == "active"
-                                && let Some(mut diagnostic) = create_diag(session, DiagnosticCode::OLS03302, &[], key_literal.range()) {
-                                    diagnostic.add_tag(DiagnosticTag::DEPRECATED);
-                                    res.push(diagnostic);
-                                }
-                        }
-                        _ => {
-                            res.extend(create_diag(session, DiagnosticCode::OLS04009, &[], key.range()));
-                        }
+        for item in &dict.items {
+            let Some(key) = &item.key else {
+                res.extend(create_diag(session, DiagnosticCode::OLS04011, &[], item.range()));
+                return res;
+            };
+            let Expr::StringLiteral(key_literal) = key else {
+                res.extend(create_diag(session, DiagnosticCode::OLS04009, &[], key.range()));
+                continue;
+            };
+            let value = &item.value;
+            let key_str = key_literal.value.to_str();
+            if visited_keys.contains(key_str) {
+                res.extend(create_diag(session, DiagnosticCode::OLS04002, &[], key_literal.range));
+            }
+            visited_keys.insert(key_str);
+            match key_str {
+                "name" => ModuleSymbol::load_manifest_name(session, module_key, &mut res, key_literal, value),
+                "depends" => ModuleSymbol::load_manifest_depends(session, module_key, &mut res, key_literal, value),
+                "data" | "demo" =>
+                    ModuleSymbol::load_manifest_data(session, module_key, &mut res, key_literal, value, false),
+                "other_files" => ModuleSymbol::load_manifest_data(session, module_key, &mut res, key_literal, value, true),
+                "assets" => ModuleSymbol::load_manifest_assets(session, &mut res, key_literal, value),
+                "active" => {
+                    if let Some(mut diagnostic) = create_diag(session, DiagnosticCode::OLS03302, &[], key_literal.range()) {
+                        diagnostic.add_tag(DiagnosticTag::DEPRECATED);
+                        res.push(diagnostic);
                     }
                 },
-                None => {
-                    // @todo: empty range?? (originally 0,0 - 0,1)
-                    res.extend(create_diag(session, DiagnosticCode::OLS04011, &[], TextRange::default()));
-                    return res;
-                }
+                _ => {},
             }
         }
         res
