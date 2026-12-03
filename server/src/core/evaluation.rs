@@ -9,7 +9,7 @@ use crate::core::symbols::symbol_keys::{FunctionKey, KeyValidator, ModelSymbolKe
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::FunctionSymbol;
 use crate::core::python_validator;
-use crate::features::features_utils::SpecialArg;
+use crate::features::features_utils::{model_called_on, SpecialArg};
 use crate::features::references::ReferenceTarget;
 use crate::threads::SessionInfo;
 use crate::{constants::*, Sy};
@@ -1066,7 +1066,7 @@ impl Evaluation {
                         context.remove(ContextKey::BaseCall);
                     }
                 }
-                diagnostics.extend(Evaluation::process_argument_diagnostics(session, expr, call_argument_diagnostics, base_eval_ptrs.len()));
+                diagnostics.extend(Evaluation::process_argument_diagnostics(session, expr, call_argument_diagnostics, &base_eval_ptrs));
             },
             ExprOrIdent::Expr(Expr::Attribute(expr)) => {
                 let (base_evals, diags) = Evaluation::eval_from_ast(session, &expr.value, parent, max_infer, false, required_dependencies);
@@ -1752,7 +1752,7 @@ impl Evaluation {
         diagnostics
     }
 
-    fn process_argument_diagnostics(session: &SessionInfo, expr_call: &ExprCall, diagnostics: Vec<Vec<Diagnostic>>, _eval_count: usize) -> Vec<Diagnostic> {
+    fn process_argument_diagnostics(session: &SessionInfo, expr_call: &ExprCall, diagnostics: Vec<Vec<Diagnostic>>, callees: &[EvaluationSymbolPtr]) -> Vec<Diagnostic> {
         let mut filtered_diagnostics = vec![];
         //iter through diagnostics and check that each evaluation has the same amount of diagnostics with code OLS01007 or OLS01008 or OLS01010
         let all_same_issues = diagnostics.iter().fold_while(None, |acc, diags| {
@@ -1791,15 +1791,48 @@ impl Evaluation {
             },
             None => {}
         }
-        // // we add the rest of the diagnostics as is
-        for eval_diag in diagnostics {
-            filtered_diagnostics.extend(eval_diag.into_iter().filter(|d| {
+        // The rest come from the special arguments, each checked on the model its callee is called on
+        let rest = diagnostics.into_iter().map(|eval_diag| {
+            eval_diag.into_iter().filter(|d| {
                 d.code != Some(lsp_types::NumberOrString::String(DiagnosticCode::OLS01007.to_string())) &&
                 d.code != Some(lsp_types::NumberOrString::String(DiagnosticCode::OLS01008.to_string())) &&
                 d.code != Some(lsp_types::NumberOrString::String(DiagnosticCode::OLS01010.to_string()))
-            }));
-        }
+            }).collect()
+        }).collect();
+        filtered_diagnostics.extend(Evaluation::diagnostics_on_every_model(session, rest, callees));
         filtered_diagnostics
+    }
+
+    /// Returns the diagnostics that every model the call is on reports, once each: a record of
+    /// either of two models only needs a field of one of them, e.g. `name` in
+    /// `record.write({'name': 'x'})`.
+    /// The callees of one model, e.g. an override and `BaseModel`'s method, are merged.
+    /// Diagnostics are compared by code and range, as a message can name the model.
+    fn diagnostics_on_every_model(session: &SessionInfo, diagnostics: Vec<Vec<Diagnostic>>, callees: &[EvaluationSymbolPtr]) -> Vec<Diagnostic> {
+        let is_same = |a: &Diagnostic, b: &Diagnostic| a.code == b.code && a.range == b.range;
+        // The diagnostics reported on each model, by any of its callees
+        let mut per_model: Vec<(Option<ModelSymbolKey>, Vec<Diagnostic>)> = vec![];
+        for (callee, callee_diagnostics) in callees.iter().zip(diagnostics) {
+            let model = if callee.has_weak() { model_called_on(session, callee.get_weak()) } else { None };
+            match per_model.iter_mut().find(|(known, _)| *known == model) {
+                Some((_, known_diagnostics)) => known_diagnostics.extend(callee_diagnostics),
+                None => per_model.push((model, callee_diagnostics)),
+            }
+        }
+        let mut models = per_model.into_iter().map(|(_, model_diagnostics)| model_diagnostics);
+        let Some(first) = models.next() else {
+            return vec![];
+        };
+        let others = models.collect::<Vec<_>>();
+        let mut kept: Vec<Diagnostic> = vec![];
+        for diagnostic in first {
+            if others.iter().all(|other| other.iter().any(|known| is_same(known, &diagnostic)))
+                && !kept.iter().any(|known| is_same(known, &diagnostic))
+            {
+                kept.push(diagnostic);
+            }
+        }
+        kept
     }
 
     fn validate_domain(session: &mut SessionInfo, model: Option<ModelSymbolKey>, from_module: Option<ModuleKey>, value: &Expr) -> Vec<Diagnostic> {
