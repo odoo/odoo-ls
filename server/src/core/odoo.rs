@@ -209,7 +209,8 @@ pub struct SyncOdoo {
 
 unsafe impl Send for SyncOdoo {}
 
-/// Deep copy for tests.
+/// Deep copy for tests. Not available for production code.
+#[cfg(feature = "test-utils")] 
 impl Clone for SyncOdoo {
     fn clone(&self) -> Self {
         assert!(self.tsserver_bridge.is_none(), "cannot clone a SyncOdoo with a running tsserver bridge");
