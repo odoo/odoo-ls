@@ -54,7 +54,9 @@ If you can't find your answer there, feel free to open an issue or a discussion 
 ## Branches description
 
 `main` contains all new merged content
+
 `beta-1.x` contains fixes for the pre-released beta version
+
 `release-1.x` contains fixes for the released stable version
 
 ## Contributing
