@@ -56,6 +56,10 @@ impl Diag {
         &self.code
     }
 
+    pub fn range(&self) -> TextRange {
+        self.range
+    }
+
     pub fn add_tag(&mut self, tag: DiagnosticTag) {
         self.tags.push(tag);
     }
