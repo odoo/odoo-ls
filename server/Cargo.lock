@@ -1356,6 +1356,7 @@ dependencies = [
  "lsp-types",
  "nix 0.29.0",
  "odoo_ls_macros",
+ "odoo_ls_server",
  "oxc",
  "oxc_linter",
  "path-slash",

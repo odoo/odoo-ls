@@ -80,10 +80,12 @@ harness = false
 [dev-dependencies]
 gungraun = "0.19.4"
 assert_fs = "1.1"
+odoo_ls_server = { path = ".", features = ["test-utils"] }
 
 [features]
 default = []
 debug_yarn = []  # use a readable structure instead of Yarn for debug purpose
+test-utils = []
 
 [profile.profiling]
 inherits = "release"
