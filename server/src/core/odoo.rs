@@ -682,7 +682,7 @@ impl SyncOdoo {
         let Some(addons_symbol) = session.sync_odoo.addons_namespace() else {
             let message = S!("OdooLS: Unable to find 'odoo/addons'. Check the addons_paths in your config or your file structure. Skipping addons loading...");
             warn!("{}", message);
-            session.show_message(MessageType::WARNING, message);
+            session.log_message(MessageType::WARNING, message);
             return;
         };
         let addons_path = session.st()[addons_symbol].paths();
@@ -751,7 +751,6 @@ impl SyncOdoo {
         }
         session.sync_odoo.import_cache = None;
         let modules_count = session.sync_odoo.modules.len();
-        reporter.end();
         info!("End building modules. {} modules loaded", modules_count);
         session.log_message(MessageType::INFO, format!("End building modules. {} modules loaded", modules_count));
         session.sync_odoo.state_init = InitState::ODOO_READY;
@@ -1426,7 +1425,7 @@ impl Odoo {
         let maybe_selected_config = match Odoo::read_selected_configuration(session){
             Ok(config) => config,
             Err(e) => {
-                session.show_message(MessageType::ERROR, format!("Unable to read selected configuration: {}  \n\nPlease select a correct profile or fix the issues in the config", e));
+                session.log_message(MessageType::ERROR, format!("Unable to read selected configuration: {}  \n\nPlease select a correct profile or fix the issues in the config", e));
                 error!(e);
                 return;
             }
@@ -1458,7 +1457,7 @@ impl Odoo {
         match config {
             Ok(config) => {
                 if config.is_abstract() {
-                    session.show_message(MessageType::ERROR, format!("Selected configuration ({}) is abstract. Please select a valid configuration and restart.", config.name));
+                    session.log_message(MessageType::ERROR, format!("Selected configuration ({}) is abstract. Please select a valid configuration and restart.", config.name));
                     return;
                 }
                 session.update_delay_thread_delay_duration(config.auto_refresh_delay());
@@ -1468,7 +1467,7 @@ impl Odoo {
                     session.sync_odoo.modules.len()))
             },
             Err(e) => {
-                session.show_message(MessageType::ERROR, format!("Unable to load config: {}  \n\nPlease select a correct profile or fix the issues in the config", e));
+                session.log_message(MessageType::ERROR, format!("Unable to load config: {}  \n\nPlease select a correct profile or fix the issues in the config", e));
                 // The popup is transient; also record it as a persistent diagnostic so
                 // it stays visible in the status bar/tooltip until the config is fixed.
                 session.send_config_diagnostic(ConfigDiagnosticAction::EXTEND, &[
@@ -2062,7 +2061,7 @@ impl Odoo {
                     Err(error) => {
                         let msg = format!("Invalid file URI: {}: {}", *params.text_document.uri, error);
                         session.log_message(MessageType::ERROR, msg.clone());
-                        session.show_message(MessageType::ERROR, msg.clone());
+                        session.log_message(MessageType::ERROR, msg.clone());
                         warn!("{}", &msg);
                     }
                 }
@@ -2457,7 +2456,7 @@ impl Odoo {
                     // Invalid config, send a notification to the user and add the error to the logs
                     let msg = format!("Invalid configuration file: {err}.");
                     error!("{msg}");
-                    session.show_message(MessageType::ERROR, msg.clone());
+                    session.log_message(MessageType::ERROR, msg.clone());
                     // The popup is transient; also record it as a persistent diagnostic so
                     // it stays visible in the status bar/tooltip until the config is fixed.
                     session.send_config_diagnostic(ConfigDiagnosticAction::EXTEND, &[

@@ -1,9 +1,10 @@
-use lsp_types::{GotoDefinitionResponse, Location, LocationLink, Range};
+use lsp_types::{GotoDefinitionResponse, Location, LocationLink};
 use roxmltree;
 
 use crate::core::file_mgr::{AstKind, FileInfoKey, FileMgr};
 use crate::core::tsserver_bridge;
 use crate::core::symbols::symbol_keys::SourceFileKey;
+use crate::features::features_utils::position_in_lsp_range;
 use crate::features::goto_utils::{GotoRequest, GotoSource, GotoSourceType, GotoUtils};
 use crate::features::owl_virtual;
 use crate::features::owl_xml_utils::{TEMPLATE_NAME_ATTRS, is_template_extension};
@@ -44,7 +45,7 @@ impl DefinitionFeature {
         let template_refs: Vec<_> = session.sync_odoo.component_mgr.template_refs_by_file(&session.file_mgr()[file_info].uri.clone()).cloned().collect();
         for template_ref in &template_refs {
             let range = session.file_mgr()[file_info].text_range_to_range(template_ref.range, encoding);
-            if Self::position_in_range(line, character, &range) {
+            if position_in_lsp_range(line, character, &range) {
                 let Some(templates) = session.sync_odoo.js_templates.get(&template_ref.t_name) else { continue; };
                 let mut locations = vec![];
                 for template in templates.iter_valid(&session.sync_odoo.symbol_table) {
@@ -204,14 +205,6 @@ impl DefinitionFeature {
             return None;
         }
         Some(GotoDefinitionResponse::Link(locations))
-    }
-
-    fn position_in_range(line: u32, character: u32, range: &Range) -> bool {
-        let after_start = line > range.start.line
-            || (line == range.start.line && character >= range.start.character);
-        let before_end = line < range.end.line
-            || (line == range.end.line && character <= range.end.character);
-        after_start && before_end
     }
 }
 
