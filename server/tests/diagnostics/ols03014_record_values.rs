@@ -31,6 +31,10 @@ fn test_ols03014_record_values() {
         ("self.write([{'unknown_write_list_field': 'x'}])", None),
         // Not a model's update
         ("return {}.update({'unknown_dict_field': 'x'})", None),
+        // A record of either of two models: a field of one of them is valid, and a field of neither
+        // is reported once
+        ("record.write({'name': 'x', 'other_name': 'x'})", None),
+        ("record.write({'unknown_union_field': 'x'})", Some(("OLS03014", "'unknown_union_field'"))),
     ];
     let failures = case_failures("record_values.py", cases);
     assert!(

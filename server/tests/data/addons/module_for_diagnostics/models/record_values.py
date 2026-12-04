@@ -46,3 +46,9 @@ class RecordValuesOther(models.Model):
     def write(self, vals):
         # The values given to `super()` are on the model of the class
         return super().write({**vals, 'other_name': 'x', 'unknown_super_field': 'x'})
+
+    def union_of_models(self, flag):
+        # `record` is a record of either model: a field of one of them is valid
+        record = self if flag else self.record_id
+        record.write({'name': 'x', 'other_name': 'x'})
+        record.write({'unknown_union_field': 'x'})

@@ -31,7 +31,7 @@ use ruff_text_size::{Ranged, TextSize};
 
 
 #[allow(non_camel_case_types)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExpectedType {
     MODEL_NAME,
     DOMAIN(SymbolKey),
@@ -588,9 +588,9 @@ fn complete_decorator_call(
     let scope = get_and_build_scope(session, file, offset as u32, false);
     let dec_evals = Evaluation::eval_from_ast(session, decorator_base, scope, max_infer, false, &mut vec![]).0;
     let mut followed_evals = vec![];
-    for eval in dec_evals {
+    for symbol in Evaluation::get_symbols(session, &dec_evals) {
         followed_evals.extend(
-            SymbolTable::follow_ref(&eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, true, false, None, None)
+            SymbolTable::follow_ref(&symbol, session, None, true, false, None, None)
         );
     }
     for decorator_eval in followed_evals{
@@ -626,8 +626,8 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
     let scope = get_and_build_scope(session, file, offset as u32, is_param);
     let from_module = session.st().find_module(file);
     let callable_evals = Evaluation::eval_from_ast(session, &expr_call.func, scope, &expr_call.func.range().start(), false, &mut vec![]).0;
-    let callable_eval_sym_ptrs = callable_evals.iter().flat_map(|callable_eval|
-        SymbolTable::follow_ref(&callable_eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, false, false, None, None)
+    let callable_eval_sym_ptrs = Evaluation::get_symbols(session, &callable_evals).iter().flat_map(|symbol|
+        SymbolTable::follow_ref(symbol, session, None, false, false, None, None)
     ).collect::<Vec<_>>();
     let (arg_index, value, keyword_name) = if let Some((index, arg)) = expr_call.arguments.args.iter().find_position(|arg|
         offset > arg.range().start().to_usize() && offset <= arg.range().end().to_usize())
@@ -648,6 +648,9 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
     };
     // Collect the expected types from all the callables, e.g. an override and its base method
     let mut expected_type = vec![];
+    // The expected types of the special arguments, once each: one per model the call is on, e.g.
+    // two for a record of either of two models
+    let mut special_expected_types = vec![];
     for callable_eval in callable_eval_sym_ptrs.iter() {
         let EvaluationSymbolPtr::WEAK(callable) = callable_eval else {
             continue;
@@ -665,7 +668,6 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
             arg_index,
         );
         let model = features_utils::model_called_on(session, callable);
-        // If a callable has a special argument (e.g. the base method), use its expected type and ignore the others
         if let Some(special_expected_type) =
             SpecialArg::classify_call_argument(session, callable_sym, param, keyword_name).and_then(
                 |special_arg| {
@@ -673,14 +675,10 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
                 },
             )
         {
-            return complete_expr(
-                value,
-                session,
-                file,
-                offset,
-                is_param,
-                &[special_expected_type],
-            );
+            if !special_expected_types.contains(&special_expected_type) {
+                special_expected_types.push(special_expected_type);
+            }
+            continue;
         }
         let Some(param) = param else {
             continue;
@@ -694,6 +692,11 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
             }
         }
     }
+    let expected_type = if special_expected_types.is_empty() {
+        expected_type
+    } else {
+        special_expected_types
+    };
     complete_expr(value, session, file, offset, is_param, &expected_type)
 }
 
@@ -880,6 +883,9 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             ExpectedType::RECORD_VALUES(_) | ExpectedType::RECORD_VALUES_LIST(_) => {},
         }
     }
+    if expected_type.len() > 1 {
+        items = items.into_iter().unique_by(|item| item.label.clone()).collect();
+    }
     Some(CompletionResponse::List(CompletionList {
         is_incomplete: false,
         items
@@ -970,110 +976,56 @@ pub fn complete_tuple(session: &mut SessionInfo, file: SourceFileKey, expr_tuple
     complete_list_or_tuple(session, file, &expr_tuple.elts, offset, is_param, expected_type)
 }
 
-fn complete_list_or_tuple(session: &mut SessionInfo, file: SourceFileKey, list_or_tuple_elts: &[Expr], offset: usize, is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
-    for expected_type in expected_type.iter() {
-        match expected_type {
-            &ExpectedType::DOMAIN(parent) => {
-                if let Some(expr) = list_or_tuple_elts.iter().find(|expr| offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize()) {
-                    match expr {
-                        Expr::StringLiteral(expr_string_literal) => {
-                            return complete_string_literal(session, file, expr_string_literal, offset, is_param, &[ExpectedType::DOMAIN_OPERATOR]);
-                        },
-                        Expr::Tuple(_) => {
-                            return complete_expr(expr, session, file, offset, is_param, &[ExpectedType::DOMAIN_LIST(parent)]);
-                        },
-                        Expr::List(_) => {
-                            return complete_expr(expr, session, file, offset, is_param, &[ExpectedType::DOMAIN_LIST(parent)]);
-                        }
-                        _ => {}
-                    }
-                }
-            },
-            &ExpectedType::DOMAIN_LIST(parent) => {
-                if list_or_tuple_elts.is_empty()
-                    && let Some(completion) = session.sync_odoo.capabilities.text_document.as_ref()
-                            .and_then(|capability_text_doc| capability_text_doc.completion.as_ref())
-                            .and_then(|completion| completion.completion_item.as_ref())
-                        && completion.snippet_support.unwrap_or(false) {
-                            return Some(CompletionResponse::List(CompletionList {
-                                is_incomplete: false,
-                                items: vec![CompletionItem {
-                                    label: "(field, comparator, value)".to_string(),
-                                    kind: Some(lsp_types::CompletionItemKind::CLASS),
-                                    insert_text: Some("$1, ${2|\"=\",\"!=\",\">\",\">=\",\"<\",\"<=\",\"=?\",\"like\",\"=like\",\"not like\",\"ilike\",\"=ilike\",\"not ilike\",\"in\",\"not in\",\"child_of\",\"parent_of\",\"any\",\"not any\"|}, $3".to_string()),
-                                    insert_text_format: Some(lsp_types::InsertTextFormat::SNIPPET),
-                                    ..Default::default()
-                                }]
-                            }))
-                        }
-                let mut access_op = false;
-                for (index, expr) in list_or_tuple_elts.iter().enumerate() {
-                    access_op |= index == 1
-                        && session.sync_odoo.version >= (19, 3)
-                        && expr
-                            .as_string_literal_expr()
-                            .map(|expr_string_literal| {
-                                expr_string_literal.value.to_str() == "access"
-                            })
-                            .unwrap_or(false);
-                    if offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize() {
-                        let expected_type = match index {
-                            0 => vec![ExpectedType::DOMAIN_FIELD(parent)],
-                            1 => vec![ExpectedType::DOMAIN_COMPARATOR],
-                            2 if access_op => vec![ExpectedType::DOMAIN_ACCESS_VALUE],
-                            _ => vec![],
-                        };
-                        return complete_expr(expr, session, file, offset, is_param, &expected_type);
-                    }
-                }
-            }
-            ExpectedType::MODEL_NAME => { //In case of Model_name, transfer this expected type to items. It is used in _inherit = [""] for example, but can maybe be wrong elsewhere?
-                if let Some(expr) = list_or_tuple_elts.iter().find(|expr| offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize()) {
-                    return complete_expr(expr, session, file, offset, is_param, &[ExpectedType::MODEL_NAME]);
-                }
-            }
-            ExpectedType::NESTED_FIELD(field_type) => {
-                if let Some(Expr::StringLiteral(expr_string_literal)) =
-                    list_or_tuple_elts.iter().find(|expr| {
-                        offset > expr.range().start().to_usize()
-                            && offset <= expr.range().end().to_usize()
-                    })
-                {
-                    return complete_string_literal(
-                        session,
-                        file,
-                        expr_string_literal,
-                        offset,
-                        is_param,
-                        &[ExpectedType::NESTED_FIELD(field_type.clone())],
-                    );
-                }
-            }
-            &ExpectedType::RECORD_VALUES_LIST(model) => {
-                // Each item is a dict of values
-                if let Some(expr) = list_or_tuple_elts.iter().find(|expr| {
-                    offset > expr.range().start().to_usize()
-                        && offset <= expr.range().end().to_usize()
-                }) {
-                    return complete_expr(
-                        expr,
-                        session,
-                        file,
-                        offset,
-                        is_param,
-                        &[ExpectedType::RECORD_VALUES(model)],
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-    if expected_type.is_empty()
-        && let Some(expr) = list_or_tuple_elts.iter().find(|expr| offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize())
+fn complete_list_or_tuple(session: &mut SessionInfo, file: SourceFileKey, list_or_tuple_elts: &[Expr], offset: usize, is_param: bool, expected_types: &[ExpectedType]) -> Option<CompletionResponse> {
+    // An empty leaf of a domain: the snippet of a whole leaf
+    if list_or_tuple_elts.is_empty()
+        && expected_types.iter().any(|expected_type| matches!(expected_type, ExpectedType::DOMAIN_LIST(_)))
+        && let Some(completion) = session.sync_odoo.capabilities.text_document.as_ref()
+            .and_then(|capability_text_doc| capability_text_doc.completion.as_ref())
+            .and_then(|completion| completion.completion_item.as_ref())
+        && completion.snippet_support.unwrap_or(false)
     {
-        return complete_expr( expr, session, file, offset, is_param, expected_type);
+        return Some(CompletionResponse::List(CompletionList {
+            is_incomplete: false,
+            items: vec![CompletionItem {
+                label: "(field, comparator, value)".to_string(),
+                kind: Some(lsp_types::CompletionItemKind::CLASS),
+                insert_text: Some("$1, ${2|\"=\",\"!=\",\">\",\">=\",\"<\",\"<=\",\"=?\",\"like\",\"=like\",\"not like\",\"ilike\",\"=ilike\",\"not ilike\",\"in\",\"not in\",\"child_of\",\"parent_of\",\"any\",\"not any\"|}, $3".to_string()),
+                insert_text_format: Some(lsp_types::InsertTextFormat::SNIPPET),
+                ..Default::default()
+            }]
+        }))
     }
-    None
+    let (index, item) = list_or_tuple_elts.iter().enumerate().find(|(_, expr)| offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize())?;
+    // The expected types of the item, from those of the list or tuple
+    let item_types = expected_types.iter().flat_map(|expected_type| match expected_type {
+        // An operator or a leaf of the domain
+        &ExpectedType::DOMAIN(parent) => match item {
+            Expr::StringLiteral(_) => vec![ExpectedType::DOMAIN_OPERATOR],
+            Expr::Tuple(_) | Expr::List(_) => vec![ExpectedType::DOMAIN_LIST(parent)],
+            _ => vec![],
+        },
+        // The field, the comparator or the value of the leaf
+        &ExpectedType::DOMAIN_LIST(parent) => match index {
+            0 => vec![ExpectedType::DOMAIN_FIELD(parent)],
+            1 => vec![ExpectedType::DOMAIN_COMPARATOR],
+            2 if session.sync_odoo.version >= (19, 3)
+                && list_or_tuple_elts[1]
+                    .as_string_literal_expr()
+                    .is_some_and(|operator| operator.value.to_str() == "access") =>
+            {
+                vec![ExpectedType::DOMAIN_ACCESS_VALUE]
+            }
+            _ => vec![],
+        },
+        //In case of Model_name, transfer this expected type to items. It is used in _inherit = [""] for example, but can maybe be wrong elsewhere?
+        ExpectedType::MODEL_NAME => vec![ExpectedType::MODEL_NAME],
+        ExpectedType::NESTED_FIELD(_) if item.is_string_literal_expr() => vec![expected_type.clone()],
+        // Each item is a dict of values
+        &ExpectedType::RECORD_VALUES_LIST(model) => vec![ExpectedType::RECORD_VALUES(model)],
+        _ => vec![],
+    }).collect::<Vec<_>>();
+    complete_expr(item, session, file, offset, is_param, &item_types)
 }
 
 fn complete_slice(session: &mut SessionInfo, file: SourceFileKey, expr_slice: &ExprSlice, offset: usize, is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
