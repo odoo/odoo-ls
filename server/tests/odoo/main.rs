@@ -16,3 +16,4 @@ mod test_references;
 mod test_semantic_tokens;
 mod test_start_server;
 mod test_xml_fields;
+mod test_xml_id_completion;
