@@ -1368,7 +1368,7 @@ impl SyncOdoo {
         self.pre_parse_cache.as_ref()
     }
 
-    fn build_oxlinter(session: &SessionInfo) -> oxc_linter::Linter {
+    pub fn build_oxlinter(session: &SessionInfo) -> oxc_linter::Linter {
         if let Some(path) = session.sync_odoo.config.oxlint_config_path() {
             let user_linter = Oxlintrc::from_file(Path::new(&path))
                 .map_err(|e| e.to_string())

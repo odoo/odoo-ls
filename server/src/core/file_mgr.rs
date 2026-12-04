@@ -1514,6 +1514,16 @@ export class Counter extends Component {
         assert!(parsed.lint_diagnostics.is_empty());
         assert!(!parse_js_inner(COMPONENT, "/mod/static/src/x.js", Some(&linter)).decls.is_empty());
     }
+}
+
+#[cfg(test)]
+mod oxlint_tests {
+    use super::*;
+    use crate::core::config::ConfigKey;
+    use crate::core::odoo::OdooNotification;
+    use assert_fs::{TempDir, prelude::*};
+    use lsp_server::Message;
+    use serde_json::Value;
 
     #[test]
     fn no_unused_expressions_allows_ternary_and_short_circuit_with_calls() {
@@ -1535,4 +1545,63 @@ export class Counter extends Component {
         let parsed = parse_js_inner("for (const node of [...nodes]) { node.remove(); }", "/mod/static/src/x.js", Some(&linter));
         assert!(!parsed.lint_diagnostics.iter().any(|d| d.code.to_string() == "unicorn(no-useless-spread)"));
     }
+
+    /// Builds the linter from a user file with `contents` (none: no path set). Returns whether
+    /// `c ? a() : b();` is flagged (the default config allows it) and the config diagnostics sent.
+    fn build_with(contents: Option<&str>) -> (bool, Vec<Value>) {
+        let temp = TempDir::new().unwrap();
+        let mut sync_odoo = SyncOdoo::new();
+        if let Some(contents) = contents {
+            let file = temp.child("oxlintrc.json");
+            file.write_str(contents).unwrap();
+            sync_odoo.config.set_str(ConfigKey::OxlintConfigPath, file.path().display().to_string());
+        }
+        let session = SessionInfo::new(&mut sync_odoo);
+        let linter = SyncOdoo::build_oxlinter(&session);
+        let flagged = parse_js_inner("c ? a() : b();", "/mod/static/src/x.js", Some(&linter))
+            .lint_diagnostics.iter()
+            .any(|d| d.code.to_string() == "eslint(no-unused-expressions)");
+        let mut config_messages = vec![];
+        while let Some(message) = session._consume_message() {
+            if let Message::Notification(n) = message
+                && n.method == OdooNotification::DiagnosticConfig.as_str()
+            {
+                config_messages.extend(n.params["messages"].as_array().unwrap().iter().cloned());
+            }
+        }
+        (flagged, config_messages)
+    }
+
+    fn assert_falls_back_to_default(contents: &str) {
+        let (flagged, messages) = build_with(Some(contents));
+        assert!(!flagged, "the default config must be used");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["level"], 2);
+        assert!(messages[0]["message"].as_str().unwrap().contains("Invalid oxlint config"));
+    }
+
+    #[test]
+    fn valid_user_config_is_used() {
+        let (flagged, messages) = build_with(Some(r#"{"rules": {"no-unused-expressions": "warn"}}"#));
+        assert!(flagged, "the user config must be used");
+        assert!(messages.is_empty());
+    }
+
+    #[test]
+    fn no_user_config_uses_default() {
+        let (flagged, messages) = build_with(None);
+        assert!(!flagged, "the default config must be used");
+        assert!(messages.is_empty());
+    }
+
+    #[test]
+    fn non_json_user_config_falls_back_to_default() {
+        assert_falls_back_to_default("{ not json");
+    }
+
+    #[test]
+    fn unknown_rule_in_user_config_falls_back_to_default() {
+        assert_falls_back_to_default(r#"{"rules": {"no-unsued-vars": "warn"}}"#);
+    }
+
 }
