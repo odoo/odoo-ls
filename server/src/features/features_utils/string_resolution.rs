@@ -1,9 +1,12 @@
 use itertools::Itertools;
 use ruff_python_ast::ExprStringLiteral;
 use ruff_text_size::TextRange;
+use crate::constants::OYarn;
 use crate::core::odoo::SyncOdoo;
+use crate::core::selection::{MergedSelection, SelectionValue};
 use crate::core::symbols::symbol_keys::{ModelSymbolKey, ModuleKey, SourceFileKey, SymbolKey, XmlId};
 use crate::features::ast_utils::StringContext;
+use crate::oyarn;
 use crate::threads::SessionInfo;
 
 use super::call_args::resolve_call_argument;
@@ -17,6 +20,14 @@ pub enum StringResolution {
     Model(Vec<ModelSymbolKey>),
     Module(ModuleKey),
     XmlId(Vec<XmlId>),
+    /// A value of the Selection field at the path `field` of `model`
+    SelectionValue {
+        label: OYarn,
+        field: OYarn,
+        model: ModelSymbolKey,
+        /// Each declaration of the value: the symbol whose file holds it, and its range there
+        declarations: Vec<(SymbolKey, TextRange)>,
+    },
 }
 
 impl StringResolution {
@@ -24,6 +35,34 @@ impl StringResolution {
     /// Returns `None` if the list is empty.
     pub(super) fn from_members(members: Vec<(SymbolKey, TextRange)>) -> Option<Self> {
         (!members.is_empty()).then_some(StringResolution::Members(members))
+    }
+
+    /// The value `key` of `selection`, the values of the field at the path `field` of `model`.
+    /// Returns `None` if `key` isn't one of them.
+    pub(super) fn from_merged_selection(
+        selection: MergedSelection,
+        model: ModelSymbolKey,
+        field: &str,
+        key: &str,
+    ) -> Option<Self> {
+        // Get the final merged label
+        let SelectionValue(_, label, _) = selection
+            .values
+            .into_iter()
+            .find(|SelectionValue(value_key, _, _)| value_key == key)?;
+        // But all the declaration values with their positions
+        let declarations = selection
+            .declarations
+            .into_iter()
+            .filter(|(_, SelectionValue(value_key, _, _))| value_key == key)
+            .map(|(holder, SelectionValue(_, _, range))| (holder, range))
+            .collect();
+        Some(StringResolution::SelectionValue {
+            label,
+            field: oyarn!("{}", field),
+            model,
+            declarations,
+        })
     }
 
     /// Merge the resolution of another callable for the same string.
@@ -50,7 +89,7 @@ pub enum SegmentPick {
 }
 
 /// Resolve a string using its syntactic context, e.g. a call argument.
-/// Returns the fields/methods with the sub-range each covers, or a model.
+/// Returns the fields/methods with the sub-range each covers, a model, or a Selection value.
 pub(super) fn resolve_string_in_context(
     session: &mut SessionInfo,
     file_symbol: SourceFileKey,

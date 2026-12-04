@@ -35,6 +35,7 @@ fn test_completions() {
     test_call_argument_two_models_completion(&mut session);
     test_domain_item_expression_completion(&mut session);
     test_selection_value_completion(&mut session);
+    test_selection_list_completion(&mut session);
     test_init_storage_kwarg_method_completion(&mut session);
     test_magic_field_comodel_completion(&mut session);
     test_order_completion_with_escape(&mut session);
@@ -247,6 +248,27 @@ fn test_call_argument_completion(session: &mut SessionInfo) {
         }
     }
     assert!(failures.is_empty(), "call argument completion:\n{}", failures.join("\n"));
+}
+
+/// Inside the list of `selection`, no type is expected: a name is completed by its prefix, as anywhere
+/// else, not by the fallback offering every name.
+/// e.g. the constant `IMPORTED_KEY` in `fields.Selection([(IMPORTED_KEY, "Imported key")])`
+fn test_selection_list_completion(session: &mut SessionInfo) {
+    let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
+    let test_file = test_addons_path.join("module_1").join("models").join("selection_model.py").sanitize();
+    let content = std::fs::read_to_string(&test_file).expect("Test file does not exist");
+
+    let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&test_file)) else {
+        panic!("Failed to get file symbol");
+    };
+
+    let line_text = r#"keyed = fields.Selection([(IMPORTED_KEY, "Imported key")])"#;
+    let (line, text) = content.lines().enumerate().find(|(_, text)| text.contains(line_text)).unwrap();
+    let character = (text.find("IMPORTED_KEY").unwrap() + "IMPORTED_KEY".len()) as u32;
+    let labels = labels(CompletionFeature::autocomplete(session, file_symbol, file_info, None, line as u32, character));
+    assert!(labels.iter().any(|l| l == "IMPORTED_KEY"), "Expected `IMPORTED_KEY` in the list of `selection`, got: {:?}", labels);
+    assert!(!labels.iter().any(|l| l == "STATES"), "Expected only the names starting with `IMPORTED_KEY`, got: {:?}", labels);
 }
 
 /// The value of a Selection field given to `create`, `write` or `update`, compared in a domain or in

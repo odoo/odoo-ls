@@ -495,9 +495,9 @@ fn selection_values_of(
         Some(ContextValue::SELECTION(selection::DeclaredSelection::Unknown)) => {
             "unknown".to_string()
         }
-        Some(ContextValue::SELECTION(selection::DeclaredSelection::Known(values))) => values
+        Some(ContextValue::SELECTION(selection::DeclaredSelection::Known(values, _))) => values
             .iter()
-            .map(|selection::SelectionValue(key, label)| format!("{}={}", key, label))
+            .map(|selection::SelectionValue(key, label, _)| format!("{}={}", key, label))
             .collect::<Vec<_>>()
             .join(", "),
         Some(other) => format!("{other:?}"),

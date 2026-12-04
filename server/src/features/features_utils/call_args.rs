@@ -8,6 +8,7 @@ use crate::core::symbols::FunctionSymbol;
 use crate::constants::SymType;
 use crate::core::evaluation::{Evaluation, EvaluationSymbolPtr, EvaluationSymbolWeak};
 use crate::core::evaluation_context::ContextKey;
+use crate::core::selection::{self, MergedSelection};
 use crate::threads::SessionInfo;
 
 use super::api_decorators::{classify_api_decorator, find_decorator_arg_symbols};
@@ -157,6 +158,11 @@ fn resolve_string_argument(
     {
         SpecialArg::Domain => {
             let model = model_called_on(session, callable)?;
+            if let Some(path) = selection::find_compared_field_path(arg_value, string)
+                && let Some(selection) = MergedSelection::from_field_path(session, model, path.value.to_str(), from_module)
+            {
+                return StringResolution::from_merged_selection(selection, model, path.value.to_str(), string.value.to_str());
+            }
             StringResolution::from_members(field_paths::find_nested_fields(session, model, from_module, string, pick))
         },
         SpecialArg::Order => {
@@ -164,10 +170,14 @@ fn resolve_string_argument(
             StringResolution::from_members(order::find_order_fields(session, model, from_module, string, pick))
         },
         SpecialArg::Field(field_param) => {
-            resolve_field_param(session, scope, from_module, string, call_expr, field_param, pick)
+            resolve_field_param(session, scope, from_module, string, call_expr, arg_value, field_param, pick)
         },
-        SpecialArg::RecordValuesList | SpecialArg::RecordValues => {
+        special_arg@ (SpecialArg::RecordValuesList | SpecialArg::RecordValues) => {
             let model = model_called_on(session, callable)?;
+            if let Some(field) = special_arg.try_get_key_from_value(arg_value, string) {
+                let selection = MergedSelection::from_field_path(session, model, field.value.to_str(), from_module)?;
+                return StringResolution::from_merged_selection(selection, model, field.value.to_str(), string.value.to_str());
+            }
             StringResolution::from_members(
                 model_members::find_fields(session, model, from_module, string.value.to_str())
                     .into_iter()
