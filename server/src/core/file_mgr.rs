@@ -1,5 +1,5 @@
 use oxc::{allocator::Allocator, diagnostics::OxcDiagnostic, parser::Parser, semantic::SemanticBuilder, span::SourceType};
-use oxc_linter::{ConfigStore, ConfigStoreBuilder, ContextSubHost, ContextSubHostOptions, ExternalPluginStore, LintOptions, ModuleRecord};
+use oxc_linter::{ConfigStore, ConfigStoreBuilder, ContextSubHost, ContextSubHostOptions, ExternalPluginStore, LintOptions, ModuleRecord, Oxlintrc};
 use oxc::syntax::module_record::{ExportExportName, ImportImportName};
 use ruff_python_ast::{ModModule, PySourceType, token::{Token, TokenKind}};
 use ruff_python_parser::Parsed;
@@ -14,7 +14,7 @@ use crate::core::{js_arch_builder::{ImportSource, JsDeclaration, JsExportKind, J
 use crate::core::js_arch_builder::ComponentDescriptor;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc, LazyLock, OnceLock};
 use std::{fs};
 use crate::utils::{HashMap, HashSet};
 use crate::core::{config::{DiagnosticFilter, DiagnosticFilterPathType}, js_arch_builder, js_utils};
@@ -220,9 +220,17 @@ pub fn parse_js_inner(contents: &str, path: &str) -> ParsedJs {
     let module_record = Arc::new(ModuleRecord::new(os_path, &parser_module_record, &semantic));
     let context_sub_host = ContextSubHost::new(semantic, module_record, 0, ContextSubHostOptions::default());
 
-    // Create a linter with default (correctness) rules and run it
+    let messages = LINTER.run(os_path, vec![context_sub_host], &allocator);
+    let lint_diagnostics = messages.into_iter().map(|m| m.error).collect();
+
+    ParsedJs { component_descriptors, decls, imports, reexports, has_exports, syntax_diagnostics, lint_diagnostics }
+}
+
+static LINTER: LazyLock<oxc_linter::Linter> = LazyLock::new(|| {
+    let oxlintrc = Oxlintrc::from_string(OXLINTRC).expect("invalid OXLINTRC");
     let mut external_plugin_store = ExternalPluginStore::default();
-    let config = ConfigStoreBuilder::default()
+    let config = ConfigStoreBuilder::from_oxlintrc(false, oxlintrc, None, &mut external_plugin_store, None)
+        .expect("failed to build linter config")
         .build(&mut external_plugin_store)
         .expect("failed to build linter config");
     let config_store = ConfigStore::new(
@@ -230,12 +238,8 @@ pub fn parse_js_inner(contents: &str, path: &str) -> ParsedJs {
         HashMap::default(),
         external_plugin_store,
     );
-    let linter = oxc_linter::Linter::new(LintOptions::default(), config_store, None);
-    let messages = linter.run(os_path, vec![context_sub_host], &allocator);
-    let lint_diagnostics = messages.into_iter().map(|m| m.error).collect();
-
-    ParsedJs { component_descriptors, decls, imports, reexports, has_exports, syntax_diagnostics, lint_diagnostics }
-}
+    oxc_linter::Linter::new(LintOptions::default(), config_store, None)
+});
 
 /// One module specifier as written by a JS file, and where it is written. A specifier
 /// requested by several statements yields one entry per statement.
@@ -1520,5 +1524,15 @@ export class Counter extends Component {
         assert!(parsed.syntax_diagnostics.is_empty());
         assert!(parsed.lint_diagnostics.is_empty());
         assert!(!parse_js_inner(COMPONENT, "/mod/static/src/x.js").decls.is_empty());
+    }
+
+    #[test]
+    fn no_unused_expressions_allows_ternary_with_calls() {
+        let flags_unused_expression = |source: &str| {
+            parse_js_inner(source, "/mod/static/src/x.js").lint_diagnostics.iter()
+                .any(|d| d.code.to_string() == "eslint(no-unused-expressions)")
+        };
+        assert!(flags_unused_expression("c ? a : b;"));
+        assert!(!flags_unused_expression("c ? a() : b();"));
     }
 }
