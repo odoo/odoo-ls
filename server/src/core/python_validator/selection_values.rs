@@ -1,5 +1,5 @@
 use lsp_types::Diagnostic;
-use ruff_python_ast::{CmpOp, Expr, ExprCompare, ExprStringLiteral};
+use ruff_python_ast::{Expr, ExprCompare, ExprStringLiteral};
 use ruff_text_size::{Ranged, TextSize};
 
 use crate::core::diagnostics::{DiagnosticCode, create_diagnostic};
@@ -25,7 +25,7 @@ pub(crate) fn validate_compared_values(
         let Some((field, attribute, op)) = python_utils::compared_attribute(compare, index) else {
             continue;
         };
-        let string_exprs = compared_strings(op, operand);
+        let string_exprs = python_utils::compared_strings(op, operand);
         if !string_exprs.is_empty() {
             let models = models_of_members(session, &operand_evaluations[field]);
             diagnostics.extend(invalid_values(
@@ -69,22 +69,6 @@ pub(super) fn validate_assigned_value(
         &[value],
         from_module,
     )
-}
-
-/// Returns the string literal expressions `op` compares a field to in `operand`:
-/// the string itself for `==` and `!=`, the strings of a list, tuple or set for `in` and `not in`.
-fn compared_strings(op: CmpOp, operand: &Expr) -> Vec<&ExprStringLiteral> {
-    let items = match (op, operand) {
-        (CmpOp::Eq | CmpOp::NotEq, Expr::StringLiteral(string)) => return vec![string],
-        (CmpOp::In | CmpOp::NotIn, Expr::List(list)) => &list.elts,
-        (CmpOp::In | CmpOp::NotIn, Expr::Tuple(tuple)) => &tuple.elts,
-        (CmpOp::In | CmpOp::NotIn, Expr::Set(set)) => &set.elts,
-        _ => return vec![],
-    };
-    items
-        .iter()
-        .filter_map(Expr::as_string_literal_expr)
-        .collect()
 }
 
 /// Returns an OLS03030 for each of `string_exprs` that isn't a value of the Selection field
