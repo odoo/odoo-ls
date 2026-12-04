@@ -37,6 +37,7 @@ use std::time::Instant;
 use lsp_server::{ErrorCode, RequestId, ResponseError};
 use lsp_types::request::GotoDeclarationResponse;
 use lsp_types::*;
+use oxc_linter::{ConfigStore, ConfigStoreBuilder, ExternalPluginStore, LintOptions, Oxlintrc};
 use request::{RegisterCapability, Request, WorkspaceConfiguration};
 use ruff_source_file::PositionEncoding;
 use serde_json::Value;
@@ -205,6 +206,7 @@ pub struct SyncOdoo {
     pub tsserver_bridge: Option<TsServerBridge>,
     pub js_templates: HashMap<String, WeakSet<XmlTemplateKey>>,
     pub component_mgr: ComponentMgr,
+    pub oxlinter: Option<Arc<oxc_linter::Linter>>,
 }
 
 unsafe impl Send for SyncOdoo {}
@@ -264,6 +266,7 @@ impl SyncOdoo {
             tsserver_bridge: None,
             js_templates: HashMap::default(),
             component_mgr: ComponentMgr::default(),
+            oxlinter: None,
         }
     }
 
@@ -288,6 +291,7 @@ impl SyncOdoo {
         //drop all entries, except entries of opened files
         session.sync_odoo.entry_point_mgr.reset_entry_points(&mut session.sync_odoo.symbol_table, false);
         session.sync_odoo.component_mgr = ComponentMgr::default();
+        session.sync_odoo.oxlinter = None;
         SyncOdoo::init(session, config);
     }
 
@@ -423,6 +427,9 @@ impl SyncOdoo {
                 })
             })
         };
+        if !session.sync_odoo.config.is_javascript_disabled() && session.sync_odoo.config.is_oxlint_enabled() {
+            session.sync_odoo.oxlinter = Some(Arc::new(SyncOdoo::build_oxlinter(session)));
+        }
         if SyncOdoo::load_builtins(session) {
             session.sync_odoo.state_init = InitState::PYTHON_READY;
             SyncOdoo::build_database(session);
@@ -1359,6 +1366,50 @@ impl SyncOdoo {
 
     pub fn pre_parse_cache(&self) -> Option<&Arc<PreParseCache>> {
         self.pre_parse_cache.as_ref()
+    }
+
+    pub fn build_oxlinter(session: &SessionInfo) -> oxc_linter::Linter {
+        if let Some(path) = session.sync_odoo.config.oxlint_config_path() {
+            let user_linter = Oxlintrc::from_file(Path::new(&path))
+                .map_err(|e| e.to_string())
+                .and_then(Self::build_oxlinter_from);
+            match user_linter {
+                Ok(linter) => {
+                    info!("Using oxlint config from {path}");
+                    return linter;
+                }
+                Err(e) => {
+                    error!("Invalid oxlint config {path}: {e}");
+                    session.send_config_diagnostic(ConfigDiagnosticAction::EXTEND, &[
+                        ConfigDiagnosticMessage {
+                            level: ConfigDiagnosticMessageLevel::ERROR,
+                            message: format!("Invalid oxlint config {path}: {e}. Using the default oxlint config."),
+                        }
+                    ]);
+                }
+            }
+        }
+        info!("Using default oxlint config");
+        Self::default_oxlinter()
+    }
+
+    pub fn default_oxlinter() -> oxc_linter::Linter {
+        let default_rc = Oxlintrc::from_string(include_str!("../default_oxlintrc.json"))
+            .expect("valid default oxlint config");
+        Self::build_oxlinter_from(default_rc).expect("valid default oxlint config")
+    }
+
+    fn build_oxlinter_from(oxlintrc: Oxlintrc) -> Result<oxc_linter::Linter, String> {
+        let mut external_plugin_store = ExternalPluginStore::new(false);
+        let config = ConfigStoreBuilder::from_oxlintrc(false, oxlintrc, None, &mut external_plugin_store, None)
+            .and_then(|builder| builder.build(&mut external_plugin_store))
+            .map_err(|e| e.to_string())?;
+        let config_store = ConfigStore::new(
+            config,
+            HashMap::default(),
+            external_plugin_store,
+        );
+        Ok(oxc_linter::Linter::new(LintOptions::default(), config_store, None))
     }
 }
 

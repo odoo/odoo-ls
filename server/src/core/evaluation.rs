@@ -641,6 +641,7 @@ impl Evaluation {
         .and_then(EvaluationValue::string_literal)
         .map(|s| s.value.to_string())
     }
+    
 
     /* Given an Expr, try to return the represented Boolean. None if it can't be achieved */
     pub fn expr_to_bool(session: &mut SessionInfo, ast: &Expr, parent: SymbolKey, max_infer: &TextSize, for_annotation: bool, diagnostics: &mut Vec<Diagnostic>) -> Option<bool> {

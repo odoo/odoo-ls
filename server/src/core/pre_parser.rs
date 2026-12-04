@@ -158,6 +158,7 @@ struct WorkerCtx {
     encoding: PositionEncoding,
     test_mode: bool,
     javascript_disabled: bool,
+    oxlinter: Option<Arc<oxc_linter::Linter>>,
 }
 
 /// Owns the worker pool and the job queue. Dropping it joins the workers.
@@ -177,6 +178,7 @@ impl PreParser {
             encoding: session.sync_odoo.encoding,
             test_mode: session.sync_odoo.test_mode,
             javascript_disabled: session.sync_odoo.config.is_javascript_disabled(),
+            oxlinter: session.sync_odoo.oxlinter.clone(),
         };
         let job_queue = Arc::new(Mutex::new(Self::create_job_queue(session, sorted_modules)));
         let n_workers = n_workers();
@@ -322,7 +324,7 @@ fn pre_parse_js(ctx: &WorkerCtx, module_idx: usize, path: &Path) {
     // Matches `FileMgr::update`: build-time files carry version -1.
     let text_document = TextDocument::new(contents, -1);
     let text_hash = hash_text_document(&text_document);
-    let parsed = parse_js_inner(text_document.contents(), &path_str);
+    let parsed = parse_js_inner(text_document.contents(), &path_str, ctx.oxlinter.as_deref());
     ctx.cache.insert(module_idx, path_str, PreloadedFile::Js {
         text_hash,
         text_document,

@@ -190,6 +190,14 @@ pub(super) fn canon_stdlib(
     canonicalize_scalar(profile, key, ctx, |p: &str| Path::new(p).is_dir())
 }
 
+pub(super) fn canon_oxlint_config_path(
+    profile: &mut Profile,
+    key: ConfigKey,
+    ctx: &PipelineCtx,
+) -> Result<(), String> {
+    canonicalize_scalar(profile, key, ctx, |p: &str| Path::new(p).is_file())
+}
+
 /// `python_path` may be a bare command (e.g. `python3`); keep it verbatim if so,
 /// otherwise resolve it as a path (the spec's `PreserveLeaf` policy keeps a venv
 /// symlink intact).

@@ -1,5 +1,5 @@
 use oxc::{allocator::Allocator, diagnostics::OxcDiagnostic, parser::Parser, semantic::SemanticBuilder, span::SourceType};
-use oxc_linter::{ConfigStore, ConfigStoreBuilder, ContextSubHost, ContextSubHostOptions, ExternalPluginStore, LintOptions, ModuleRecord};
+use oxc_linter::{ContextSubHost, ContextSubHostOptions, ModuleRecord};
 use oxc::syntax::module_record::{ExportExportName, ImportImportName};
 use ruff_python_ast::{ModModule, PySourceType, token::{Token, TokenKind}};
 use ruff_python_parser::Parsed;
@@ -158,14 +158,14 @@ pub const JS_PARSE_STACK_SIZE: usize = 8 * 1024 * 1024;
 /// ([`crate::core::pre_parser`]).
 ///
 /// Everything session-dependent is left to the caller — see [`FileInfo::apply_parsed_js`].
-pub fn parse_js(contents: &str, path: &str) -> ParsedJs {
+pub fn parse_js(contents: &str, path: &str, linter: Option<&oxc_linter::Linter>) -> ParsedJs {
     // Recursive-descent parse/semantic can overflow the default stack on deeply-nested
     // ASTs (e.g. minified JS). Run on a dedicated thread with a known-large stack.
     // Callers already on such a stack (pre-parse workers) skip this and call parse_js_inner.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(JS_PARSE_STACK_SIZE)
-            .spawn_scoped(scope, || parse_js_inner(contents, path))
+            .spawn_scoped(scope, || parse_js_inner(contents, path, linter))
             .expect("failed to spawn JS parsing thread")
             .join()
             .unwrap_or_default()
@@ -174,7 +174,7 @@ pub fn parse_js(contents: &str, path: &str) -> ParsedJs {
 
 /// The body of [`parse_js`], without the stack-headroom thread. Only call from a
 /// thread that already has at least [`JS_PARSE_STACK_SIZE`] of stack.
-pub fn parse_js_inner(contents: &str, path: &str) -> ParsedJs {
+pub fn parse_js_inner(contents: &str, path: &str, linter: Option<&oxc_linter::Linter>) -> ParsedJs {
     let is_lib = path.contains("/static/lib/");
     if is_lib && !js_utils::is_headed_odoo_module(contents) {
         return ParsedJs::not_an_odoo_module();
@@ -214,23 +214,15 @@ pub fn parse_js_inner(contents: &str, path: &str) -> ParsedJs {
     if !syntax_diagnostics.is_empty() {
         return ParsedJs { component_descriptors, decls, imports, reexports, has_exports, syntax_diagnostics, lint_diagnostics: vec![] };
     }
+    let Some(linter) = linter else {
+        return ParsedJs { component_descriptors, decls, imports, reexports, has_exports, syntax_diagnostics, lint_diagnostics: vec![] };
+    };
     // Look for semantic errors
     let semantic = semantic_ret.semantic;
     // Build the linter module record and context
     let module_record = Arc::new(ModuleRecord::new(os_path, &parser_module_record, &semantic));
     let context_sub_host = ContextSubHost::new(semantic, module_record, 0, ContextSubHostOptions::default());
 
-    // Create a linter with default (correctness) rules and run it
-    let mut external_plugin_store = ExternalPluginStore::default();
-    let config = ConfigStoreBuilder::default()
-        .build(&mut external_plugin_store)
-        .expect("failed to build linter config");
-    let config_store = ConfigStore::new(
-        config,
-        HashMap::default(),
-        external_plugin_store,
-    );
-    let linter = oxc_linter::Linter::new(LintOptions::default(), config_store, None);
     let messages = linter.run(os_path, vec![context_sub_host], &allocator);
     let lint_diagnostics = messages.into_iter().map(|m| m.error).collect();
 
@@ -534,7 +526,7 @@ impl FileInfo {
     fn build_js_ast(session: &mut SessionInfo, key: FileInfoKey, _is_external: bool) {
         let parsed = {
             let contents = session.file_mgr()[key].file_info_ast.text_document.as_ref().unwrap().contents();
-            parse_js(contents, &session.file_mgr()[key].uri)
+            parse_js(contents, &session.file_mgr()[key].uri, session.sync_odoo.oxlinter.as_deref())
         };
         FileInfo::apply_parsed_js(session, key, parsed);
     }
@@ -1501,24 +1493,115 @@ export class Counter extends Component {
     fn only_static_lib_needs_a_header_to_be_parsed() {
         let headered = format!("/** @odoo-module */\n{COMPONENT}");
 
-        let skipped = parse_js_inner(COMPONENT, "/mod/static/lib/x.js");
+        let skipped = parse_js_inner(COMPONENT, "/mod/static/lib/x.js", None);
         assert!(skipped.imports.is_empty());
         assert!(skipped.component_descriptors.is_empty());
 
-        assert_extracted(&parse_js_inner(&headered, "/mod/static/lib/x.js"), &headered);
+        assert_extracted(&parse_js_inner(&headered, "/mod/static/lib/x.js", None), &headered);
         // `static/src` and `static/tests` are modules unconditionally.
-        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/src/x.js"), COMPONENT);
-        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/tests/x.js"), COMPONENT);
+        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/src/x.js", None), COMPONENT);
+        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/tests/x.js", None), COMPONENT);
     }
 
     /// A lib file that *is* a module is still not the user's code, so it stays
     /// out of workspace symbols and out of the OXC diagnostics.
     #[test]
     fn a_lib_module_yields_no_decls_or_diagnostics() {
-        let parsed = parse_js_inner(&format!("/** @odoo-module */\n{COMPONENT}"), "/mod/static/lib/x.js");
+        let linter = SyncOdoo::default_oxlinter();
+        let parsed = parse_js_inner(&format!("/** @odoo-module */\n{COMPONENT}"), "/mod/static/lib/x.js", Some(&linter));
         assert!(parsed.decls.is_empty());
         assert!(parsed.syntax_diagnostics.is_empty());
         assert!(parsed.lint_diagnostics.is_empty());
-        assert!(!parse_js_inner(COMPONENT, "/mod/static/src/x.js").decls.is_empty());
+        assert!(!parse_js_inner(COMPONENT, "/mod/static/src/x.js", Some(&linter)).decls.is_empty());
     }
+}
+
+#[cfg(test)]
+mod oxlint_tests {
+    use super::*;
+    use crate::core::config::ConfigKey;
+    use crate::core::odoo::OdooNotification;
+    use assert_fs::{TempDir, prelude::*};
+    use lsp_server::Message;
+    use serde_json::Value;
+
+    #[test]
+    fn no_unused_expressions_allows_ternary_and_short_circuit_with_calls() {
+        let linter = SyncOdoo::default_oxlinter();
+        let flags_unused_expression = |source: &str| {
+            parse_js_inner(source, "/mod/static/src/x.js", Some(&linter)).lint_diagnostics.iter()
+                .any(|d| d.code.to_string() == "eslint(no-unused-expressions)")
+        };
+        assert!(flags_unused_expression("c ? a : b;"));
+        assert!(!flags_unused_expression("c ? a() : b();"));
+        assert!(flags_unused_expression("a && b;"));
+        assert!(!flags_unused_expression("a && b();"));
+        assert!(!flags_unused_expression("a || b();"));
+    }
+
+    #[test]
+    fn no_useless_spread_is_off() {
+        let linter = SyncOdoo::default_oxlinter();
+        let parsed = parse_js_inner("for (const node of [...nodes]) { node.remove(); }", "/mod/static/src/x.js", Some(&linter));
+        assert!(!parsed.lint_diagnostics.iter().any(|d| d.code.to_string() == "unicorn(no-useless-spread)"));
+    }
+
+    /// Builds the linter from a user file with `contents` (none: no path set). Returns whether
+    /// `c ? a() : b();` is flagged (the default config allows it) and the config diagnostics sent.
+    fn build_with(contents: Option<&str>) -> (bool, Vec<Value>) {
+        let temp = TempDir::new().unwrap();
+        let mut sync_odoo = SyncOdoo::new();
+        if let Some(contents) = contents {
+            let file = temp.child("oxlintrc.json");
+            file.write_str(contents).unwrap();
+            sync_odoo.config.set_str(ConfigKey::OxlintConfigPath, file.path().display().to_string());
+        }
+        let session = SessionInfo::new(&mut sync_odoo);
+        let linter = SyncOdoo::build_oxlinter(&session);
+        let flagged = parse_js_inner("c ? a() : b();", "/mod/static/src/x.js", Some(&linter))
+            .lint_diagnostics.iter()
+            .any(|d| d.code.to_string() == "eslint(no-unused-expressions)");
+        let mut config_messages = vec![];
+        while let Some(message) = session._consume_message() {
+            if let Message::Notification(n) = message
+                && n.method == OdooNotification::DiagnosticConfig.as_str()
+            {
+                config_messages.extend(n.params["messages"].as_array().unwrap().iter().cloned());
+            }
+        }
+        (flagged, config_messages)
+    }
+
+    fn assert_falls_back_to_default(contents: &str) {
+        let (flagged, messages) = build_with(Some(contents));
+        assert!(!flagged, "the default config must be used");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["level"], 2);
+        assert!(messages[0]["message"].as_str().unwrap().contains("Invalid oxlint config"));
+    }
+
+    #[test]
+    fn valid_user_config_is_used() {
+        let (flagged, messages) = build_with(Some(r#"{"rules": {"no-unused-expressions": "warn"}}"#));
+        assert!(flagged, "the user config must be used");
+        assert!(messages.is_empty());
+    }
+
+    #[test]
+    fn no_user_config_uses_default() {
+        let (flagged, messages) = build_with(None);
+        assert!(!flagged, "the default config must be used");
+        assert!(messages.is_empty());
+    }
+
+    #[test]
+    fn non_json_user_config_falls_back_to_default() {
+        assert_falls_back_to_default("{ not json");
+    }
+
+    #[test]
+    fn unknown_rule_in_user_config_falls_back_to_default() {
+        assert_falls_back_to_default(r#"{"rules": {"no-unsued-vars": "warn"}}"#);
+    }
+
 }
