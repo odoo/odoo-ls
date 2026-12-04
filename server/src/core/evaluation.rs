@@ -24,6 +24,7 @@ use std::cmp::{max, min};
 use crate::utils::{HashMap, HashSet};
 
 use super::file_mgr::FileMgr;
+use super::selection::{self, MergedSelection};
 use super::symbols::function_symbol::{Argument, ArgumentType};
 use super::symbols::symbol_mgr::SectionIndex;
 
@@ -1931,6 +1932,8 @@ impl Evaluation {
             }
         }
         //parameter 1
+        // The fields of the last segment of the path, for the values of parameter 3
+        let mut leaf_fields = None;
         if let Some(model) = model // without the model, only the structure is validated
             && let Expr::StringLiteral(s) = elt1 {
             let value = s.value.to_str();
@@ -1978,7 +1981,7 @@ impl Evaluation {
                     break;
                 }
                 let mut access_field_valid = *field_name == "id";
-                for symbol in field_symbols {
+                for &symbol in field_symbols.iter() {
                     match symbol {
                         SymbolKey::Variable(_) => {
                             if SymbolTable::is_specific_field(session, symbol, &["Properties"]) {
@@ -2015,6 +2018,9 @@ impl Evaluation {
                         _ => {}
                     }
                 }
+                if index == split_expr.len() - 1 {
+                    leaf_fields = Some(field_symbols);
+                }
                 if index == split_expr.len() - 1 && access_op && !date_mode && !access_field_valid
                     && let Some(diagnostic_base) = create_diagnostic(session, DiagnosticCode::OLS03027, &[])
                     {
@@ -2041,6 +2047,36 @@ impl Evaluation {
                 ),
                 ..diagnostic_base
             });
+        }
+        // A string value of a Selection field must be one of its values, when they're all known
+        let values = match elt3 {
+            Expr::List(list) => list.elts.as_slice(),
+            Expr::Tuple(tuple) => tuple.elts.as_slice(),
+            value => std::slice::from_ref(value),
+        };
+        let string_values = values.iter().filter_map(Expr::as_string_literal_expr).collect::<Vec<_>>();
+        if !string_values.is_empty()
+            && let Expr::StringLiteral(path) = elt1
+            && let Expr::StringLiteral(operator) = elt2
+            && selection::EQUALITY_OPERATORS.contains(&operator.value.to_str())
+            && let Some(fields) = leaf_fields
+            && let Some(selection) = MergedSelection::from_fields(session, &fields, from_module)
+            && selection.complete
+        {
+            for value in string_values {
+                if !selection.contains(value.value.to_str())
+                    && let Some(diagnostic_base) = create_diagnostic(
+                        session,
+                        DiagnosticCode::OLS03030,
+                        &[value.value.to_str(), path.value.to_str()],
+                    )
+                {
+                    diagnostics.push(Diagnostic {
+                        range: FileMgr::textRange_to_temporary_Range(&value.range()),
+                        ..diagnostic_base
+                    });
+                }
+            }
         }
     }
 

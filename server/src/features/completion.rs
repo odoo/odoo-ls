@@ -7,6 +7,7 @@ use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
 use crate::core::evaluation_utils::DeepFieldEvalWalker;
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::import_resolver;
+use crate::core::selection::{self, MergedSelection, SelectionValue};
 use crate::core::python_odoo_builder::ACCESS_OPERATOR_OPTIONS;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::ModuleSymbol;
@@ -18,7 +19,7 @@ use crate::features::ast_utils::AstUtils;
 use crate::features::features_utils;
 use crate::features::features_utils::{ApiDecorator, FieldParam, OrderItem, SpecialArg};
 use crate::threads::SessionInfo;
-use crate::{Sy, S};
+use crate::{oyarn, Sy, S};
 use itertools::Itertools;
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionItemLabelDetails, CompletionList, CompletionResponse, MarkupContent,
@@ -50,6 +51,7 @@ pub enum ExpectedType {
     RECORD_VALUES(ModelSymbolKey), // The field values of the model, like in `write({'name': 'x'})`
     RECORD_VALUES_LIST(ModelSymbolKey), // A list (or values directly for Backwards compatibility) of field values of the model for `create`
     MODEL_FIELD(ModelSymbolKey), // A field of the model, like the keys of the values given to `write({'name': 'x'})`
+    SELECTION_VALUE(ModelSymbolKey, OYarn), // A value of the Selection field at a path of the model, like in `write({'state': 'draft'})` or `[('partner_id.state', '=', 'draft')]`
 }
 
 pub struct CompletionFeature;
@@ -519,7 +521,11 @@ fn complete_dict(session: &mut SessionInfo, file: SourceFileKey, expr_dict: &ruf
             // for _inherits completion
             let expected_type = expected_type.iter().filter_map(|e| match e {
                 ExpectedType::INHERITS => Some(ExpectedType::SIMPLE_FIELD(Some(Sy!("Many2one")))),
-                ExpectedType::RECORD_VALUES(_) | ExpectedType::RECORD_VALUES_LIST(_) => None,
+                // The value of a field given by its name
+                &ExpectedType::RECORD_VALUES(model) | &ExpectedType::RECORD_VALUES_LIST(model) => match dict_item_key {
+                    Expr::StringLiteral(field_name) => Some(ExpectedType::SELECTION_VALUE(model, oyarn!("{}", field_name.value))),
+                    _ => None,
+                },
                 _ => Some(e.clone()),
             }).collect::<Vec<_>>();
             return Some(complete_expr( &dict_item.value, session, file, offset, is_param, &expected_type));
@@ -881,6 +887,22 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             ExpectedType::CLASS(_) => {},
             ExpectedType::INHERITS => {},
             ExpectedType::RECORD_VALUES(_) | ExpectedType::RECORD_VALUES_LIST(_) => {},
+            ExpectedType::SELECTION_VALUE(model, path) => {
+                // The values known, even when they aren't all known
+                if let Some(selection) = MergedSelection::from_field_path(session, *model, path, current_module) {
+                    for SelectionValue(key, label) in selection.values {
+                        items.push(CompletionItem {
+                            label: key.to_string(),
+                            kind: Some(lsp_types::CompletionItemKind::ENUM_MEMBER),
+                            label_details: Some(CompletionItemLabelDetails {
+                                detail: None,
+                                description: Some(label.to_string()),
+                            }),
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
         }
     }
     if expected_type.len() > 1 {
@@ -1009,23 +1031,38 @@ fn complete_list_or_tuple(session: &mut SessionInfo, file: SourceFileKey, list_o
         &ExpectedType::DOMAIN_LIST(parent) => match index {
             0 => vec![ExpectedType::DOMAIN_FIELD(parent)],
             1 => vec![ExpectedType::DOMAIN_COMPARATOR],
-            2 if session.sync_odoo.version >= (19, 3)
-                && list_or_tuple_elts[1]
-                    .as_string_literal_expr()
-                    .is_some_and(|operator| operator.value.to_str() == "access") =>
-            {
-                vec![ExpectedType::DOMAIN_ACCESS_VALUE]
-            }
+            2 => domain_value_type(session, parent, list_or_tuple_elts).into_iter().collect(),
             _ => vec![],
         },
         //In case of Model_name, transfer this expected type to items. It is used in _inherit = [""] for example, but can maybe be wrong elsewhere?
         ExpectedType::MODEL_NAME => vec![ExpectedType::MODEL_NAME],
         ExpectedType::NESTED_FIELD(_) if item.is_string_literal_expr() => vec![expected_type.clone()],
+        // Each item is a value, e.g. with `in`
+        ExpectedType::SELECTION_VALUE(..) => vec![expected_type.clone()],
         // Each item is a dict of values
         &ExpectedType::RECORD_VALUES_LIST(model) => vec![ExpectedType::RECORD_VALUES(model)],
         _ => vec![],
     }).collect::<Vec<_>>();
     complete_expr(item, session, file, offset, is_param, &item_types)
+}
+
+/// Returns the expected type of the value of the domain leaf `(path, operator, value)` on `model`.
+fn domain_value_type(
+    session: &SessionInfo,
+    model: SymbolKey,
+    leaf: &[Expr],
+) -> Option<ExpectedType> {
+    match leaf.get(1)?.as_string_literal_expr()?.value.to_str() {
+        "access" if session.sync_odoo.version >= (19, 3) => Some(ExpectedType::DOMAIN_ACCESS_VALUE),
+        operator if selection::EQUALITY_OPERATORS.contains(&operator) => {
+            let path = leaf.first()?.as_string_literal_expr()?;
+            Some(ExpectedType::SELECTION_VALUE(
+                model.as_model_symbol_key()?,
+                oyarn!("{}", path.value),
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn complete_slice(session: &mut SessionInfo, file: SourceFileKey, expr_slice: &ExprSlice, offset: usize, is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
