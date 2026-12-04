@@ -1,4 +1,4 @@
-use ruff_python_ast::{Expr, ExprAttribute, ExprName};
+use ruff_python_ast::{CmpOp, Expr, ExprAttribute, ExprCompare, ExprName, ExprStringLiteral};
 
 #[derive(Debug, Clone)]
 pub enum AssignTargetType {
@@ -248,4 +248,44 @@ pub fn unpack_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<
     }
 
     res
+}
+
+/// Returns the target and the value of an assignment of a string literal to a single target,
+/// e.g. `rec.state` and `'draft'` in `rec.state = 'draft'`.
+pub fn try_get_single_target_string<'a>(
+    targets: &'a [Expr],
+    value: Option<&'a Expr>,
+) -> Option<(&'a Expr, &'a ExprStringLiteral)> {
+    match (targets, value?) {
+        ([target], Expr::StringLiteral(value)) => Some((target, value)),
+        _ => None,
+    }
+}
+
+/// Searches for the `ExprAttribute` compared to the operand at `index`
+/// of `compare` Comparison expression.
+/// Returns (the attribute's operand index, the attribute, and the operator)
+/// e.g. `rec.state` for `'draft'` in `rec.state == 'draft'` (0, ExprAttribute(`rec.state`), CmpOp::Eq).
+pub fn compared_attribute(
+    compare: &ExprCompare,
+    index: usize,
+) -> Option<(usize, &ExprAttribute, CmpOp)> {
+    // On the left of the operand, for every operator comparing values
+    let before_operand = index
+        .checked_sub(1)
+        .map(|field| (field, compare.ops[field]))
+        .filter(|(_, op)| matches!(op, CmpOp::Eq | CmpOp::NotEq | CmpOp::In | CmpOp::NotIn));
+    // On its right, only for equality: `'draft' in rec.state` looks for a substring
+    let after_operand = compare
+        .ops
+        .get(index)
+        .filter(|op| matches!(op, CmpOp::Eq | CmpOp::NotEq))
+        .map(|&op| (index + 1, op));
+    [before_operand, after_operand]
+        .into_iter()
+        .flatten()
+        .find_map(|(field, op)| match compare.operands.get(field)? {
+            Expr::Attribute(attribute) => Some((field, attribute, op)),
+            _ => None,
+        })
 }

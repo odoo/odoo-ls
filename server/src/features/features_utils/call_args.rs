@@ -239,3 +239,19 @@ pub fn model_called_on(
         .upgrade(session.st())?
         .as_model_symbol_key()
 }
+
+/// The models the evaluated symbols are members of, from the `BaseAttr` context of each one that
+/// has a model, as `model_called_on` for a single symbol.
+/// e.g. `res.partner` for the evaluations of `partner.state` or `partner.write`, with `partner` a
+/// record of `res.partner`, and both models for a record of either of two models.
+pub fn models_of_members(
+    session: &mut SessionInfo,
+    evaluations: &[Evaluation],
+) -> Vec<ModelSymbolKey> {
+    Evaluation::get_symbols(session, evaluations)
+        .iter()
+        .filter(|symbol| symbol.has_weak())
+        .filter_map(|symbol| model_called_on(session, symbol.get_weak()))
+        .unique()
+        .collect()
+}

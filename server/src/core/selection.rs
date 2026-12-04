@@ -88,6 +88,21 @@ pub fn call_arguments(arguments: &Arguments) -> [Option<&Expr>; 2] {
     ]
 }
 
+/// Returns the values a `fields.Selection(...)` call declares.
+pub fn call_values(
+    session: &mut SessionInfo,
+    arguments: &Arguments,
+    parent: SymbolKey,
+) -> Vec<SelectionValue> {
+    let mut merge = SelectionMerge::default();
+    for argument in call_arguments(arguments).into_iter().flatten() {
+        let declared =
+            DeclaredSelection::from_argument(session, argument, parent, &arguments.range.start());
+        merge.add(&declared);
+    }
+    merge.values
+}
+
 /// The values of a Selection field, merged from all its declarations.
 #[derive(Debug, Clone)]
 pub struct MergedSelection {
