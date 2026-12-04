@@ -2749,6 +2749,7 @@ name = "default"
     assert_eq!(config.auto_refresh_delay(), 1000);
     assert!(!config.no_typeshed_stubs());
     assert!(!config.is_javascript_disabled());
+    assert!(config.is_oxlint_enabled());
 }
 
 #[test]
@@ -2762,6 +2763,8 @@ fn config_reference_all_keys_settable() {
     make_addon(&addons, "test_mod");
     let community = cfg.dir("community");
     make_odoo(&community);
+    let oxlintrc = cfg.temp.child("oxlintrc.json");
+    oxlintrc.write_str("{}").unwrap();
 
     write_odools(&ws, &format!(
         r#"[[config]]
@@ -2780,11 +2783,14 @@ ac_filter_model_names = false
 auto_refresh_delay = 5000
 no_typeshed_stubs = true
 disable_javascript = true
+enable_oxlint = false
+oxlint_config_path = "{oxlintrc}"
 "#,
         odoo = canonicalized(community.path()),
         addons = canonicalized(addons.path()),
         stdlib = canonicalized(stdlib_dir.path()),
         stubs = canonicalized(stubs_dir.path()),
+        oxlintrc = canonicalized(oxlintrc.path()),
     ));
 
     let config = cfg.entry("full_config");
@@ -2802,6 +2808,8 @@ disable_javascript = true
     assert_eq!(config.auto_refresh_delay(), 5000);
     assert!(config.no_typeshed_stubs());
     assert!(config.is_javascript_disabled());
+    assert!(!config.is_oxlint_enabled());
+    assert_eq!(config.oxlint_config_path(), Some(canonicalized(oxlintrc.path())));
 }
 
 #[test]
@@ -3128,6 +3136,38 @@ fn invalid_python_path_fallback_still_shows_rejection() {
 }
 
 #[test]
+fn oxlint_config_path_relative_resolved_from_config_dir() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let oxlintrc = ws.child("oxlintrc.json");
+    oxlintrc.write_str("{}").unwrap();
+
+    write_odools(&ws, r#"[[config]]
+name = "default"
+oxlint_config_path = "oxlintrc.json"
+"#);
+
+    assert_eq!(cfg.default().oxlint_config_path(), Some(canonicalized(oxlintrc.path())));
+}
+
+#[test]
+fn invalid_oxlint_config_path_rejected() {
+    for bad in ["missing.json", "a_dir"] {
+        let mut cfg = Cfg::new();
+        let ws = cfg.ws("ws");
+        ws.child("a_dir").create_dir_all().unwrap();
+
+        write_odools(&ws, &format!(r#"[[config]]
+name = "default"
+oxlint_config_path = "{bad}"
+"#));
+
+        assert!(cfg.default().oxlint_config_path().is_none(), "{bad} must not be used");
+        assert!(cfg.message("oxlint_config_path").contains("rejected"), "{bad} must be reported");
+    }
+}
+
+#[test]
 fn needs_restart_identical_config_is_false() {
     assert!(!needs_restart(&ConfigEntry::new(), &ConfigEntry::new()));
 }
@@ -3144,6 +3184,11 @@ fn needs_restart_true_for_restart_fields() {
     assert!(restart_change(&|c| c.set_bool(ConfigKey::NoTypeshedStubs, true)), "no_typeshed_stubs");
     assert!(restart_change(&|c| c.set_bool(ConfigKey::DisableJavascript, true)), "disable_javascript");
     assert!(restart_change(&|c| c.set_str(ConfigKey::Stdlib, S!("/some/stdlib"))), "stdlib");
+    assert!(restart_change(&|c| c.set_bool(ConfigKey::EnableOxlint, false)), "enable_oxlint");
+    assert!(
+        restart_change(&|c| c.set_str(ConfigKey::OxlintConfigPath, S!("/some/oxlintrc.json"))),
+        "oxlint_config_path"
+    );
     assert!(
         restart_change(&|c| c.extend_string_list(ConfigKey::AddonsPaths, [S!("/some/addons")])),
         "addons_paths"
@@ -3192,6 +3237,8 @@ fn config_schema_generates_and_exposes_all_keys() {
         "no_typeshed_stubs",
         "disable_javascript",
         "stdlib",
+        "enable_oxlint",
+        "oxlint_config_path",
         "diagnostic_settings",
         "diagnostic_filters",
         "extends",
