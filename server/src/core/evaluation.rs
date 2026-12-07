@@ -1933,8 +1933,8 @@ impl Evaluation {
         let param = function_arg.symbol.upgrade(session.st());
         match SpecialArg::classify_call_argument(session, function_key.into(), param, None) {
             Some(SpecialArg::Domain) => Evaluation::validate_domain(session, model, from_module, arg),
-            // Field class parameters are not validated here
-            Some(SpecialArg::Field(_)) | None => vec![],
+            // Field class parameters and xml_ids are not validated here
+            Some(SpecialArg::Field(_) | SpecialArg::XmlId(_)) | None => vec![],
         }
     }
 

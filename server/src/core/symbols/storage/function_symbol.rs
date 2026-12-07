@@ -148,10 +148,11 @@ impl FunctionSymbol {
 
     /* Given a call of this function and an index, return the corresponding parameter definition */
     pub fn get_indexed_arg_in_call<'a>(symbol_table: &'a SymbolTable, key: FunctionKey, call: &ExprCall, index: u32, is_on_instance: Option<bool>) -> Option<&'a Argument> {
-        if Self::is_func_overloaded(symbol_table, key) {
+        let func = &symbol_table[key];
+        // The implementation of an overloaded function takes any call, an `@overload` stub does not
+        if func.is_overloaded {
             return None;
         }
-        let func = &symbol_table[key];
         let mut call_arg_keyword = None;
         if index >= call.arguments.args.len() as u32 {
             call_arg_keyword = call.arguments.keywords.get((index - call.arguments.args.len() as u32) as usize);
