@@ -7,7 +7,7 @@ use crate::threads::SessionInfo;
 
 use super::field_params::FieldParam;
 use FieldParam::{Comodel, Depends, InverseField, ModelMethod, Related};
-use SpecialArg::{Domain, Field};
+use SpecialArg::{Domain, Field, XmlId};
 
 /// A call argument with a special meaning in odoo context, e.g. a domain or a field parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,8 @@ pub enum SpecialArg {
     Domain,
     /// A parameter of a field class, e.g. `fields.Char(related='partner_id.name')`
     Field(FieldParam),
+    /// An xml_id, of a record of the given model if any, e.g. `groups='base.group_user'`
+    XmlId(Option<&'static str>),
 }
 
 impl SpecialArg {
@@ -48,6 +50,9 @@ impl SpecialArg {
             // Any string inside the domain, e.g. the field path of a leaf
             SpecialArg::Domain => true,
             SpecialArg::Field(field_param) => field_param.is_in_value(value, string),
+            SpecialArg::XmlId(_) => {
+                matches!(value, Expr::StringLiteral(value_string) if value_string.range == string.range)
+            }
         }
     }
 
@@ -80,6 +85,11 @@ const SPECIAL_PARAMS: &[SpecialParam] = &[
     any_field_class("search", Field(ModelMethod)),
     any_field_class("compute_sql", Field(ModelMethod)).since(19, 1),
     any_field_class("init_storage", Field(ModelMethod)).since(20, 0),
+    any_field_class("groups", XmlId(Some("res.groups"))),
+    model_methods(&["user_has_groups"], "groups", XmlId(Some("res.groups"))),
+    env_methods(&["ref"], "xml_id", XmlId(None)),
+    user_methods(&["has_group"], "group_ext_id", XmlId(Some("res.groups"))),
+    user_methods(&["has_groups"], "group_spec", XmlId(Some("res.groups"))),
 ];
 
 /// Returns the special parameters named `name` in `version`, whatever their owner.
@@ -129,6 +139,24 @@ const fn model_methods(
     SpecialParam::new(ParamOwner::ModelMethods(methods), name, kind)
 }
 
+/// Returns the special parameter `name` of the `Environment` methods in `methods`.
+const fn env_methods(
+    methods: &'static [&'static str],
+    name: &'static str,
+    kind: SpecialArg,
+) -> SpecialParam {
+    SpecialParam::new(ParamOwner::EnvMethods(methods), name, kind)
+}
+
+/// Returns the special parameter `name` of the `res.users` methods in `methods`.
+const fn user_methods(
+    methods: &'static [&'static str],
+    name: &'static str,
+    kind: SpecialArg,
+) -> SpecialParam {
+    SpecialParam::new(ParamOwner::UserMethods(methods), name, kind)
+}
+
 /// Returns the special parameter `name` of the field classes in `classes`.
 const fn field_classes(
     classes: &'static [&'static str],
@@ -148,6 +176,10 @@ const fn any_field_class(name: &'static str, kind: SpecialArg) -> SpecialParam {
 enum ParamOwner {
     /// Methods of Odoo's `BaseModel`, not their overrides, e.g. `search`
     ModelMethods(&'static [&'static str]),
+    /// Methods of Odoo's `Environment`, e.g. `ref`
+    EnvMethods(&'static [&'static str]),
+    /// Methods of the `res.users` class of `base`, not their overrides, e.g. `has_group`
+    UserMethods(&'static [&'static str]),
     /// Some field classes, e.g. `Selection`
     FieldClasses(&'static [&'static str]),
     /// All the field classes, e.g. for the parameters in `**kwargs`
@@ -159,19 +191,29 @@ impl ParamOwner {
     fn matches(self, session: &SessionInfo, owner: SymbolKey) -> bool {
         match self {
             ParamOwner::ModelMethods(methods) => {
-                let SymbolKey::Function(function) = owner else {
-                    return false;
-                };
-                let method = session.st()[function].name.as_str();
                 let models: &[&str] = if session.sync_odoo.version >= (18, 1) {
                     &["odoo", "orm", "models"]
                 } else {
                     &["odoo", "models"]
                 };
-                // The tree excludes the overrides
-                methods.contains(&method)
-                    && session.sync_odoo.get_main_entry_tree(function)
-                        == (models, ["BaseModel", method].as_slice())
+                is_method_of(session, owner, methods, models, "BaseModel")
+            }
+            ParamOwner::EnvMethods(methods) => {
+                let environments: &[&str] = if session.sync_odoo.version >= (18, 1) {
+                    &["odoo", "orm", "environments"]
+                } else {
+                    &["odoo", "api"]
+                };
+                is_method_of(session, owner, methods, environments, "Environment")
+            }
+            ParamOwner::UserMethods(methods) => {
+                let users = if session.sync_odoo.version >= (18, 1) {
+                    "ResUsers"
+                } else {
+                    "Users"
+                };
+                let res_users: &[&str] = &["odoo", "addons", "base", "models", "res_users"];
+                is_method_of(session, owner, methods, res_users, users)
             }
             ParamOwner::FieldClasses(classes) => owner_class(session, owner).is_some_and(|class| {
                 SymbolTable::is_specific_field_class(session, class.into(), classes)
@@ -180,6 +222,23 @@ impl ParamOwner {
                 .is_some_and(|class| SymbolTable::is_field_class(session, class.into())),
         }
     }
+}
+
+/// Whether `owner` is one of the `methods` of `class` in `module`, not an override.
+fn is_method_of(
+    session: &SessionInfo,
+    owner: SymbolKey,
+    methods: &[&str],
+    module: &[&str],
+    class: &str,
+) -> bool {
+    let SymbolKey::Function(function) = owner else {
+        return false;
+    };
+    let method = session.st()[function].name.as_str();
+    // The tree excludes the overrides
+    methods.contains(&method)
+        && session.sync_odoo.get_main_entry_tree(function) == (module, [class, method].as_slice())
 }
 
 /// Returns `owner` if it is a class, or its class if it is a constructor.

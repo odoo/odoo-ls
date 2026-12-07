@@ -161,6 +161,7 @@ fn resolve_string_argument(
         SpecialArg::Field(field_param) => {
             resolve_field_param(session, scope, from_module, string, call_expr, field_param, pick)
         },
+        SpecialArg::XmlId(_) => None,
     }
 }
 

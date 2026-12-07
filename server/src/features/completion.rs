@@ -7,6 +7,7 @@ use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
 use crate::core::evaluation_utils::DeepFieldEvalWalker;
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::import_resolver;
+use crate::core::odoo::SyncOdoo;
 use crate::core::python_odoo_builder::ACCESS_OPERATOR_OPTIONS;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::ModuleSymbol;
@@ -46,6 +47,7 @@ pub enum ExpectedType {
     EXTERNAL_FIELD(OYarn), // Like in inverse_name='field_name', we attach the comodel_name
     METHOD_NAME,
     INHERITS,
+    XML_ID(Option<OYarn>), // the model the record must have, e.g. res.groups for a groups list
 }
 
 pub struct CompletionFeature;
@@ -672,10 +674,11 @@ fn expected_type_of(
                 .map(|comodel_name| ExpectedType::EXTERNAL_FIELD(Sy!(comodel_name.to_string())))
         }
         SpecialArg::Field(FieldParam::ModelMethod) => Some(ExpectedType::METHOD_NAME),
+        SpecialArg::XmlId(model) => Some(ExpectedType::XML_ID(model.map(OYarn::from))),
     }
 }
 
-fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_string_literal: &ruff_python_ast::ExprStringLiteral, _offset: usize, _is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
+fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_string_literal: &ruff_python_ast::ExprStringLiteral, offset: usize, _is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
     let mut items = vec![];
     let current_module = session.st().find_module(file);
     for expected_type in expected_type.iter() {
@@ -814,6 +817,55 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
                 main_syms.iter().filter_map(|s| s.as_class_key()).for_each(|class_key| {
                     add_model_attributes(session, &mut items, current_module, class_key.into(), false, true, false, expr_string_literal.value.to_str(), &Some(Sy!("Many2one")))
                 });
+            },
+            ExpectedType::XML_ID(model_filter) => {
+                let value = expr_string_literal.value.to_str();
+                let typed = AstUtils::index_in_string(expr_string_literal, TextSize::new(offset as u32)).map_or(value, |index| &value[..index]);
+                // a `groups` value is a list, so only the segment before the cursor is completed
+                let prefix = typed.rsplit(',').next().unwrap_or_default().trim_start().trim_start_matches('!');
+                // unfiltered ids number in the hundreds of thousands, so the module is named first
+                if model_filter.is_none() && !prefix.contains('.') {
+                    for (module_key, in_deps) in SyncOdoo::get_visible_modules(session, file, |module| !module.xml_ids.is_empty() && module.dir_name.starts_with(prefix)) {
+                        if !in_deps && !session.sync_odoo.config.ac_filter_model_names() {
+                            continue;
+                        }
+                        let dir_name = session.st()[module_key].dir_name.clone();
+                        let sort_prefix = if !in_deps { "~" } else if current_module == Some(module_key) { "_" } else { "" };
+                        items.push(CompletionItem {
+                            insert_text: Some(format!("{dir_name}.")),
+                            sort_text: Some(format!("{sort_prefix}{dir_name}")),
+                            kind: Some(lsp_types::CompletionItemKind::MODULE),
+                            label_details: (!in_deps).then(|| CompletionItemLabelDetails {
+                                detail: None,
+                                description: Some(format!("require {dir_name}")),
+                            }),
+                            label: dir_name.to_string(),
+                            ..Default::default()
+                        });
+                    }
+                    continue;
+                }
+                let prefix_head = prefix.rfind('.').map_or("", |index| &prefix[..=index]);
+                for (module_key, local_id, in_deps) in SyncOdoo::get_xml_ids_by_prefix(session, file, prefix, model_filter.as_ref()) {
+                    if !in_deps && !session.sync_odoo.config.ac_filter_model_names() {
+                        continue;
+                    }
+                    let dir_name = session.st()[module_key].dir_name.clone();
+                    let label = format!("{}.{}", dir_name, local_id);
+                    // current module first, then its dependencies, then the modules out of them
+                    let sort_prefix = if !in_deps { "~" } else if current_module == Some(module_key) { "_" } else { "" };
+                    items.push(CompletionItem {
+                        insert_text: label.strip_prefix(prefix_head).map(str::to_string),
+                        sort_text: Some(format!("{sort_prefix}{label}")),
+                        kind: Some(lsp_types::CompletionItemKind::REFERENCE),
+                        label_details: (!in_deps).then(|| CompletionItemLabelDetails {
+                            detail: None,
+                            description: Some(format!("require {dir_name}")),
+                        }),
+                        label,
+                        ..Default::default()
+                    });
+                }
             },
             ExpectedType::CLASS(_) => {},
             ExpectedType::INHERITS => {},

@@ -19,6 +19,7 @@ mod test_references;
 mod test_semantic_tokens;
 mod test_start_server;
 mod test_xml_fields;
+mod test_xml_id_completion;
 
 use crate::{
     common::{build_once_run_isolated, setup_server},
@@ -55,6 +56,7 @@ use crate::{
     },
     test_ls::test_structure,
     test_xml_fields::{test_xml_fields_def_hover_completion, test_xml_fields_diagnostics},
+    test_xml_id_completion::test_xml_id_completion,
     test_references::test_references,
     test_semantic_tokens::test_semantic_tokens_python,
 };
@@ -144,5 +146,6 @@ fn test_features() {
         &test_lambda_is_not_a_member,
         &test_ext_symbols_completion,
         &test_object_members_completion,
+        &test_xml_id_completion,
     ]);
 }
