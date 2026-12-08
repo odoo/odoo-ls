@@ -396,3 +396,40 @@ fn test_relational_field_get_hooks() {
         names(&session, &resolved_partner_ids)
     );
 }
+
+/// A for loop that unpacks a tuple of relational fields gives its variable the comodel
+/// recordsets, as `x = self.child_ids` does, not the field classes.
+#[test]
+fn test_relational_fields_in_for_unpack() {
+    let (mut odoo, config) = setup::setup::setup_server(true);
+    let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
+    let test_file = test_addons_path.join("module_1").join("models").join("arch_eval_hooks_model.py").sanitize();
+    let mut session = setup::setup::create_init_session(&mut odoo, config);
+
+    let odoo_path = env::var("COMMUNITY_PATH").unwrap();
+    let odoo_path = Path::new(&odoo_path).sanitize();
+    let partner_class_name = test_utils::PARTNER_CLASS_NAME(session.sync_odoo.version);
+
+    let file_mgr = session.sync_odoo.get_file_mgr();
+    let file_info = file_mgr.borrow().get_file_info(&test_file).unwrap();
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+        panic!("Failed to get file symbol for {}", test_file);
+    };
+
+    let arch_eval_hooks_model = session.st().get_symbol(file_symbol.into(), (&[], &["ArchEvalHooksModel"]), u32::MAX)[0];
+    let partner_class = session.sync_odoo.get_symbol(&odoo_path, (&["odoo", "addons", "base", "models", "res_partner"], &[partner_class_name]), u32::MAX)[0];
+
+    // `for record, label in ((self.child_ids, ...), (self.partner_ids, ...)):` (line 98, 0-indexed 97)
+    let resolved = test_utils::get_resolved_symbols_at_position(&mut session, file_symbol, &file_info, 97, 12);
+    let names = names(&session, &resolved);
+    assert!(
+        resolved.contains(&arch_eval_hooks_model) && resolved.contains(&partner_class),
+        "`record` should evaluate to the `ArchEvalHooksModel` and `{}` comodel classes. Got: {:?}",
+        partner_class_name, names
+    );
+    assert!(
+        !names.iter().any(|name| name == "One2many" || name == "Many2many"),
+        "`record` should not evaluate to the field classes. Got: {:?}",
+        names
+    );
+}
