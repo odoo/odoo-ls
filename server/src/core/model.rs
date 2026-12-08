@@ -296,7 +296,7 @@ impl Model {
         let st = &session.sync_odoo.symbol_table;
         let model_mgr = &session.sync_odoo.model_mgr;
         let mut symbol_set  = HashSet::default();
-        let mut already_in = HashSet::default();
+        let mut already_in = HashSet::from_iter([model_key]);
         let mut queue = VecDeque::from([model_key]);
         while let Some(current_model_key) = queue.pop_front() {
             let current_model_ref = &model_mgr[current_model_key];
