@@ -483,8 +483,7 @@ impl PythonValidator {
                                     });
                                 }
                             }
-                            let file_key = file_symbol.unwrap_file_key();
-                            session.st_mut()[file_key].not_found_models.insert(oyarn!("{comodel_field_name}"), BuildSteps::ARCH_EVAL);
+                            session.st_mut().not_found_models_mut(file_symbol).unwrap().insert(oyarn!("{comodel_field_name}"), BuildSteps::ARCH_EVAL);
                             session.sync_odoo.get_main_entry().borrow_mut().not_found_symbols_for_models.insert(file_symbol);
                         }
                     }
@@ -794,8 +793,7 @@ impl PythonValidator {
             let Some(file_symbol) = session.st().get_file(class_key.into()) else {
               return;
             };
-            let file_key = SymbolKey::from(file_symbol).unwrap_file_key();
-            session.st_mut()[file_key].not_found_models.insert(oyarn!("{}", model_name), BuildSteps::ARCH_EVAL);
+            session.st_mut().not_found_models_mut(file_symbol).unwrap().insert(oyarn!("{}", model_name), BuildSteps::ARCH_EVAL);
             session.sync_odoo.get_main_entry().borrow_mut().not_found_symbols_for_models.insert(file_symbol);
         }
     }
