@@ -653,7 +653,7 @@ impl SymbolTable {
             SourceFileKey::File(f) => Some(&self[f].not_found_models),
             SourceFileKey::XmlFile(f) => Some(&self[f].not_found_models),
             SourceFileKey::Module(m) => Some(&self[m].not_found_models),
-            SourceFileKey::PythonPackage(_) => None,
+            SourceFileKey::PythonPackage(p) => Some(&self[p].not_found_models),
             SourceFileKey::CsvFile(_) => None,
             SourceFileKey::JsFile(_) => None,
         }
@@ -664,7 +664,7 @@ impl SymbolTable {
             SourceFileKey::File(f) => Some(&mut self[f].not_found_models),
             SourceFileKey::XmlFile(f) => Some(&mut self[f].not_found_models),
             SourceFileKey::Module(m) => Some(&mut self[m].not_found_models),
-            SourceFileKey::PythonPackage(_) => None,
+            SourceFileKey::PythonPackage(p) => Some(&mut self[p].not_found_models),
             SourceFileKey::CsvFile(_) => None,
             SourceFileKey::JsFile(_) => None,
         }

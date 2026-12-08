@@ -15,6 +15,7 @@ pub struct PythonPackageSymbol {
     pub(super) current_build_step: BuildSteps,
     pub(super) build_status: BuildStatus,
     pub not_found_paths: Vec<(BuildSteps, Vec<OYarn>)>,
+    pub not_found_models: HashMap<OYarn, BuildSteps>,
     pub(super) in_workspace: bool,
     pub self_import: bool,
     pub dependencies: DependenciesTable,
@@ -44,6 +45,7 @@ impl PythonPackageSymbol {
             current_build_step: BuildSteps::ARCH,
             build_status: BuildStatus::PENDING,
             not_found_paths: vec![],
+            not_found_models: HashMap::default(),
             in_workspace: false,
             self_import: false, //indicates that if unloaded, the symbol should be added in the rebuild automatically as nothing depends on it (used for root packages)
             fs_symbols: HashMap::default(),

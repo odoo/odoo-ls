@@ -327,13 +327,6 @@ impl SourceFileKey {
         }
     }
 
-    pub fn unwrap_file_key(&self) -> FileKey {
-        match self {
-            SourceFileKey::File(k) => *k,
-            _ => panic!("Not a FileKey"),
-        }
-    }
-
     pub fn unwrap_csv_file_key(&self) -> CsvFileKey {
         match self {
             SourceFileKey::CsvFile(k) => *k,

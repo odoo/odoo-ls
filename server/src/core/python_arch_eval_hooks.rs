@@ -1049,8 +1049,7 @@ impl PythonArchEvalHooks {
             let Some(file_symbol) = scope.and_then(|scope| session.st().get_file(scope)) else {
               return res
             };
-            let f = file_symbol.unwrap_file_key();
-            session.st_mut()[f].not_found_models.insert(Sy!(s.clone()), BuildSteps::VALIDATION);
+            session.st_mut().not_found_models_mut(file_symbol).unwrap().insert(Sy!(s.clone()), BuildSteps::VALIDATION);
             let main_entry = session.sync_odoo.get_main_entry();
             session.ep_mgr_mut()[main_entry].not_found_symbols_for_models.insert(file_symbol);
         }
