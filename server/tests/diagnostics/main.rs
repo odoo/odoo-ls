@@ -26,6 +26,7 @@ pub mod ols04000_1_to_20;
 pub mod ols05000s;
 pub mod ols05073_74;
 pub mod implicit_class_method_no_ols_01007;
+pub mod init_py_unknown_models;
 pub mod magic_fields_comodel;
 pub mod panic_super_arg;
 pub mod test_csv_diagnostics;
@@ -33,6 +34,7 @@ pub mod test_duplicate_template;
 
 use crate::{
     implicit_class_method_no_ols_01007::implicit_class_method_no_ols_01007,
+    init_py_unknown_models::{test_init_py_revalidated_when_model_defined, test_init_py_unknown_models},
     magic_fields_comodel::test_magic_fields_comodel,
     ols01000::test_ols01000,
     ols01001::test_ols01001,
@@ -85,6 +87,8 @@ fn test_diagnostics_with_odoo() {
         &test_ols05074_frontend_template,
         &test_magic_fields_comodel,
         &test_csv_diagnostics,
+        &test_init_py_unknown_models,
+        &test_init_py_revalidated_when_model_defined,
     ]);
 }
 
