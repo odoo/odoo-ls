@@ -93,3 +93,7 @@ class ArchEvalHooksModel(models.Model):
         child_ids_res = self.child_ids
         partner_ids_res = self.partner_ids
         return child_ids_res, partner_ids_res
+
+    def relational_fields_in_for_unpack(self):
+        for record, label in ((self.child_ids, "children"), (self.partner_ids, "partners")):
+            pass
