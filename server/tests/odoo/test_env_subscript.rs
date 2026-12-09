@@ -1,7 +1,7 @@
 use crate::common;
 
 use odoo_ls_server::core::odoo::SyncOdoo;
-use odoo_ls_server::core::symbols::storage::SymbolTable;
+use odoo_ls_server::core::build_scheduler::BuildScheduler;
 use odoo_ls_server::core::symbols::symbol_keys::{FunctionKey, SymbolKey};
 use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::PathSanitizer;
@@ -51,8 +51,8 @@ pub fn test_env_subscript_after_getitem_invalidation(mut session: SessionInfo) {
     SyncOdoo::ensure_func_evaluations(&mut session, make_partner);
     assert_eq!(returned_models(&mut session, make_partner), vec!["res.partner"], "make_partner should return res.partner after the initial build");
 
-    SymbolTable::invalidate_sub_functions(&mut session, env_file);
-    SymbolTable::invalidate_sub_functions(&mut session, probe_file);
+    BuildScheduler::invalidate_sub_functions(&mut session, env_file);
+    BuildScheduler::invalidate_sub_functions(&mut session, probe_file);
     assert!(session.st()[get_item].evaluations.is_empty(), "invalidating the Environment file should clear __getitem__");
 
     SyncOdoo::ensure_func_evaluations(&mut session, make_partner);

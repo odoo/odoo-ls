@@ -617,10 +617,10 @@ impl EntryPoint {
     }
 
     /// Invalidate the symbols from the step that needs what is now found: they are queued to
-    /// build it again (see `SymbolTable::invalidate`).
+    /// build it again (see `BuildScheduler::invalidate`).
     fn dispatch_rebuild(session: &mut SessionInfo, to_add: HashMap<SourceFileKey, BuildSteps>) {
         for (source, step) in to_add {
-            SymbolTable::invalidate(session, source, step);
+            BuildScheduler::invalidate(session, source, step);
         }
     }
 
