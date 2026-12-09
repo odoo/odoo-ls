@@ -104,3 +104,43 @@ pub fn test_unpack(mut session: SessionInfo) {
     assert!(eval == str_type);
 
 }
+
+fn type_names(session: &mut SessionInfo, path: &str, name: &str) -> Vec<String> {
+    let symbols = session.sync_odoo.get_symbol(path, (&[], &[name]), u32::MAX);
+    assert_eq!(symbols.len(), 1, "{name} should be declared once");
+    common::resolve_symbol_types(session, symbols[0])
+        .into_iter()
+        .map(|key| session.st().name(key).to_string())
+        .collect()
+}
+
+pub fn test_for_unpack_types_by_position(mut session: SessionInfo) {
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack.py").sanitize();
+    common::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x6"), ["int", "str"]);
+    assert_eq!(type_names(&mut session, &path, "y6"), ["int", "str"]);
+}
+
+pub fn test_for_unpack_first_element_mismatch(mut session: SessionInfo) {
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack.py").sanitize();
+    common::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x7"), ["str"]);
+    assert_eq!(type_names(&mut session, &path, "y7"), ["str"]);
+}
+
+pub fn test_for_unpack_non_literal_element(mut session: SessionInfo) {
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack.py").sanitize();
+    common::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x8"), ["str"]);
+    assert_eq!(type_names(&mut session, &path, "y8"), ["str"]);
+}
+
+pub fn test_for_unpack_longer_element_no_panic(mut session: SessionInfo) {
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack_longer_element.py").sanitize();
+    common::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x"), ["int"]);
+}
