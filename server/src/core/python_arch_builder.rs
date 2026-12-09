@@ -539,18 +539,18 @@ impl PythonArchBuilder {
 
     fn _visit_ann_assign(&mut self, session: &mut SessionInfo, ann_assign_stmt: &StmtAnnAssign) {
         let assigns = match ann_assign_stmt.value.as_ref() {
-            Some(value) => python_utils::unpack_assign(&[*ann_assign_stmt.target.clone()], Some(&ann_assign_stmt.annotation), Some(value)),
-            None => python_utils::unpack_assign(&[*ann_assign_stmt.target.clone()], Some(&ann_assign_stmt.annotation), None)
+            Some(value) => python_utils::unpack_assign(std::slice::from_ref(ann_assign_stmt.target.as_ref()), Some(&ann_assign_stmt.annotation), Some(value)),
+            None => python_utils::unpack_assign(std::slice::from_ref(ann_assign_stmt.target.as_ref()), Some(&ann_assign_stmt.annotation), None)
         };
         for assign in assigns.iter() { //should only be one
-            if let Some(ref expr) = assign.value{
+            if let Some(expr) = assign.value{
                 self.visit_expr(session, expr);
             }
             match assign.target {
-                AssignTargetType::Name(ref name_expr) => {
+                AssignTargetType::Name(name_expr) => {
                     session.sync_odoo.symbol_table.add_new_variable(*self.sym_stack.last().unwrap(), &name_expr.id, name_expr.range);
                 },
-                AssignTargetType::Attribute(ref _attr_expr) => {
+                AssignTargetType::Attribute(_attr_expr) => {
                 }
             }
         }
@@ -559,11 +559,11 @@ impl PythonArchBuilder {
     fn _visit_assign(&mut self, session: &mut SessionInfo, assign_stmt: &StmtAssign) {
         let assigns = python_utils::unpack_assign(&assign_stmt.targets, None, Some(&assign_stmt.value));
         for assign in assigns.iter() {
-            if let Some(ref expr) = assign.value {
+            if let Some(expr) = assign.value {
                 self.visit_expr(session, expr);
             }
             match assign.target {
-                AssignTargetType::Name(ref name_expr) => {
+                AssignTargetType::Name(name_expr) => {
                     let variable_key = session.st_mut().add_new_variable(*self.sym_stack.last().unwrap(), &name_expr.id, name_expr.range);
                     let variable = &session.st()[variable_key];
                     if self.file_mode && variable.name == "__all__"
@@ -590,7 +590,7 @@ impl PythonArchBuilder {
                             }
                     }
                 },
-                AssignTargetType::Attribute(ref _attr_expr) => {
+                AssignTargetType::Attribute(_attr_expr) => {
                 }
             }
         }
@@ -955,13 +955,13 @@ impl PythonArchBuilder {
     fn visit_for(&mut self, session: &mut SessionInfo, for_stmt: &StmtFor) {
         // TODO: Handle breaks for sections
         let scope = *self.sym_stack.last().unwrap();
-        let unpacked = python_utils::unpack_assign(&[*for_stmt.target.clone()], None, None);
+        let unpacked = python_utils::unpack_assign(std::slice::from_ref(for_stmt.target.as_ref()), None, None);
         for assign in unpacked {
-            if let Some(ref expr) = assign.value {
+            if let Some(expr) = assign.value {
                 self.visit_expr(session, expr);
             }
             match assign.target {
-                AssignTargetType::Name(ref name_expr) => {
+                AssignTargetType::Name(name_expr) => {
                     session.st_mut().add_new_variable(scope, &name_expr.id, name_expr.range);
                 },
                 AssignTargetType::Attribute(_) => {

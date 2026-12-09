@@ -448,11 +448,11 @@ impl PythonArchEval {
 
     fn handle_assigns(&mut self, session: &mut SessionInfo, assigns: Vec<Assign>, range: &TextRange){
         for assign in assigns.iter() {
-            if let Some(ref expr) = assign.value {
+            if let Some(expr) = assign.value {
                 self.visit_expr(session, expr);
             }
             match assign.target {
-                AssignTargetType::Name(ref name_expr) => {
+                AssignTargetType::Name(name_expr) => {
                     let variable = session.st().get_positioned_symbol(*self.sym_stack.last().unwrap(), &name_expr.id, &name_expr.range);
                     if let Some(SymbolKey::Variable(variable_key)) = variable {
                         let parent = session.st()[variable_key].parent();
@@ -527,7 +527,7 @@ impl PythonArchEval {
                         debug!("Symbol not found");
                     }
                 },
-                AssignTargetType::Attribute(ref attr_expr) => {
+                AssignTargetType::Attribute(attr_expr) => {
                     self.eval_attribute_ext_symbol(session, assign, attr_expr, range);
                     // Validation for compute methods, only in function mode
                     if self.file_mode {
@@ -625,8 +625,8 @@ impl PythonArchEval {
 
     fn  _visit_ann_assign(&mut self, session: &mut SessionInfo, ann_assign_stmt: &StmtAnnAssign) {
         let assigns = match ann_assign_stmt.value.as_ref() {
-            Some(value) => python_utils::unpack_assign(&[*ann_assign_stmt.target.clone()], Some(&ann_assign_stmt.annotation), Some(value)),
-            None => python_utils::unpack_assign(&[*ann_assign_stmt.target.clone()], Some(&ann_assign_stmt.annotation), None)
+            Some(value) => python_utils::unpack_assign(std::slice::from_ref(ann_assign_stmt.target.as_ref()), Some(&ann_assign_stmt.annotation), Some(value)),
+            None => python_utils::unpack_assign(std::slice::from_ref(ann_assign_stmt.target.as_ref()), Some(&ann_assign_stmt.annotation), None)
         };
         self.handle_assigns(session, assigns, &ann_assign_stmt.range);
     }
@@ -637,7 +637,7 @@ impl PythonArchEval {
     }
 
     fn visit_named_expr(&mut self, session: &mut SessionInfo, named_expr: &ExprNamed) {
-        let assigns = python_utils::unpack_assign(&[*named_expr.target.clone()], None, Some(&named_expr.value));
+        let assigns = python_utils::unpack_assign(std::slice::from_ref(named_expr.target.as_ref()), None, Some(&named_expr.value));
         self.handle_assigns(session, assigns, &named_expr.range);
     }
 
@@ -810,8 +810,8 @@ impl PythonArchEval {
             deps.push(vec![]);
         }
 
-        let declared = python_utils::unpack_assign(&[*for_stmt.target.clone()], None, None);
-        let unpacked = python_utils::unpack_iter_assign(&[*for_stmt.target.clone()], None, Some(&for_stmt.iter));
+        let declared = python_utils::unpack_assign(std::slice::from_ref(for_stmt.target.as_ref()), None, None);
+        let unpacked = python_utils::unpack_iter_assign(std::slice::from_ref(for_stmt.target.as_ref()), None, Some(&for_stmt.iter));
         let mut variables = Vec::new();
         for assign in declared.iter() {
             let AssignTargetType::Name(assign_target) = &assign.target else {

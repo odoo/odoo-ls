@@ -122,19 +122,19 @@ impl DocumentSymbolFeature {
     }
 
     fn visit_aug_assign(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_aug_assign: &StmtAugAssign) {
-        let assigns = unpack_assign(&[*stmt_aug_assign.target.clone()], None, None);
+        let assigns = unpack_assign(std::slice::from_ref(stmt_aug_assign.target.as_ref()), None, None);
         DocumentSymbolFeature::build_assign_results(session, results, file_info, assigns);
     }
 
     fn visit_ann_assign(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_ann_assign: &StmtAnnAssign) {
-        let assigns = unpack_assign(&[*stmt_ann_assign.target.clone()], None, None);
+        let assigns = unpack_assign(std::slice::from_ref(stmt_ann_assign.target.as_ref()), None, None);
         DocumentSymbolFeature::build_assign_results(session, results, file_info, assigns);
     }
 
     fn build_assign_results(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, assigns: Vec<Assign>) {
         for assign in assigns.iter() {
             match assign.target {
-                AssignTargetType::Name(ref target_name) => {
+                AssignTargetType::Name(target_name) => {
                     results.push(Self::doc_symbol_for_variable(session, file_info, &target_name.id, target_name.range));
                 },
                 AssignTargetType::Attribute(_) => {
@@ -153,7 +153,7 @@ impl DocumentSymbolFeature {
     }
 
     fn visit_for(session: &SessionInfo, results: &mut Vec<DocumentSymbol>, file_info: FileInfoKey, stmt_for: &StmtFor) {
-        let unpacked = unpack_assign(&[*stmt_for.target.clone()], None, None);
+        let unpacked = unpack_assign(std::slice::from_ref(stmt_for.target.as_ref()), None, None);
         DocumentSymbolFeature::build_assign_results(session, results, file_info, unpacked);
         for child in stmt_for.body.iter() {
             DocumentSymbolFeature::visit_stmt(session, child, results, file_info);
