@@ -804,27 +804,28 @@ impl PythonArchEval {
             deps.push(vec![]);
         }
 
+        let declared = python_utils::unpack_assign(&[*for_stmt.target.clone()], None, None);
         let unpacked = python_utils::unpack_iter_assign(&[*for_stmt.target.clone()], None, Some(&for_stmt.iter));
         let mut variables = Vec::new();
-        if !unpacked.is_empty() {
-            let assigns = &unpacked[0];
-            for assign in assigns.iter() {
-                let AssignTargetType::Name(assign_target) = &assign.target else {
-                    variables.push(None);
-                    continue;
-                };
-                let variable = session.st().get_positioned_symbol(*self.sym_stack.last().unwrap(), &assign_target.id, &assign_target.range());
-                variables.push(variable);
-            }
+        for assign in declared.iter() {
+            let AssignTargetType::Name(assign_target) = &assign.target else {
+                variables.push(None);
+                continue;
+            };
+            let variable = session.st().get_positioned_symbol(*self.sym_stack.last().unwrap(), &assign_target.id, &assign_target.range());
+            variables.push(variable.map(|variable| (variable, assign_target.range())));
         }
         //iterate through all different assignation to associate the different evaluations
-        for (index, variable) in variables.iter().enumerate() {
-            let Some(variable) = variable else {continue};
+        for variable in variables.iter() {
+            let Some((variable, target_range)) = variable else {continue};
             let variable = variable.unwrap_variable_key();
             session.st_mut()[variable].evaluations = vec![];
             for assign in unpacked.iter() {
-                let indexed_assign = &assign[index];
+                let Some(indexed_assign) = assign.iter().find(|assign|
+                    matches!(&assign.target, AssignTargetType::Name(name) if name.range == *target_range)
+                ) else {continue};
                 match &indexed_assign.value {
+                    Some(_) if indexed_assign.index.is_some() => {}, // Unpackable value, skip for now
                     Some(value) => {
                         let (eval_iter_node, diags) = Evaluation::eval_from_ast(session,
                             value,
