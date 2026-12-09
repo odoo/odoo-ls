@@ -22,3 +22,14 @@ for x4 in custom_obj:
 
 for x5 in {1, "2"}:
     pass
+
+for x6, y6 in ((1, 2), ("1", "2")):
+    pass
+
+for x7, y7 in ((1, 2, 3), ("1", "2")):
+    pass
+
+pair = (1, 2)
+
+for x8, y8 in (("1", "2"), pair):
+    pass

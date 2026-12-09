@@ -1,8 +1,10 @@
 use std::env;
 
+use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::PathSanitizer as _;
 
 mod setup;
+mod test_utils;
 
 
 #[test]
@@ -105,4 +107,56 @@ fn test_unpack() {
     let eval = eval.unwrap();
     assert!(eval == str_type);
 
+}
+
+fn type_names(session: &mut SessionInfo, path: &str, name: &str) -> Vec<String> {
+    let symbols = session.sync_odoo.get_symbol(path, (&[], &[name]), u32::MAX);
+    assert_eq!(symbols.len(), 1, "{name} should be declared once");
+    test_utils::resolve_symbol_types(session, symbols[0])
+        .into_iter()
+        .map(|key| session.st().name(key).to_string())
+        .collect()
+}
+
+#[test]
+fn test_for_unpack_types_by_position() {
+    let (mut odoo, config) = setup::setup::setup_server(false);
+    let mut session = setup::setup::create_init_session(&mut odoo, config);
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack.py").sanitize();
+    setup::setup::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x6"), ["int", "str"]);
+    assert_eq!(type_names(&mut session, &path, "y6"), ["int", "str"]);
+}
+
+#[test]
+fn test_for_unpack_first_element_mismatch() {
+    let (mut odoo, config) = setup::setup::setup_server(false);
+    let mut session = setup::setup::create_init_session(&mut odoo, config);
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack.py").sanitize();
+    setup::setup::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x7"), ["str"]);
+    assert_eq!(type_names(&mut session, &path, "y7"), ["str"]);
+}
+
+#[test]
+fn test_for_unpack_non_literal_element() {
+    let (mut odoo, config) = setup::setup::setup_server(false);
+    let mut session = setup::setup::create_init_session(&mut odoo, config);
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack.py").sanitize();
+    setup::setup::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x8"), ["str"]);
+    assert_eq!(type_names(&mut session, &path, "y8"), ["str"]);
+}
+
+#[test]
+fn test_for_unpack_longer_element_no_panic() {
+    let (mut odoo, config) = setup::setup::setup_server(false);
+    let mut session = setup::setup::create_init_session(&mut odoo, config);
+    let path = env::current_dir().unwrap().join("tests/data/python/expressions/for_loop_unpack_longer_element.py").sanitize();
+    setup::setup::prepare_custom_entry_point(&mut session, path.as_str());
+
+    assert_eq!(type_names(&mut session, &path, "x"), ["int"]);
 }
