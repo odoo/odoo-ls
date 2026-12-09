@@ -41,6 +41,7 @@ fn test_build_now_arch_eval_cycle_does_not_overflow() {
     BuildScheduler::invalidate(&mut session, file_a.as_source_file_key().unwrap(), BuildSteps::ARCH_EVAL);
     BuildScheduler::invalidate(&mut session, file_b.as_source_file_key().unwrap(), BuildSteps::ARCH_EVAL);
     BuildScheduler::invalidate(&mut session, file_c.as_source_file_key().unwrap(), BuildSteps::ARCH_EVAL);
+    BuildScheduler::apply_pending_invalidations(&mut session);
 
     assert_eq!(session.st().build_status(file_a.unwrap_buildable_key(), BuildSteps::ARCH_EVAL), BuildStatus::PENDING);
     assert_eq!(session.st().build_status(file_b.unwrap_buildable_key(), BuildSteps::ARCH_EVAL), BuildStatus::PENDING);

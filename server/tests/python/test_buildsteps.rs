@@ -116,6 +116,7 @@ pub fn test_buildsteps_steps(mut session: SessionInfo) {
 
     //test by moving it manually
     BuildScheduler::invalidate(&mut session, file_a.as_source_file_key().unwrap(), BuildSteps::ARCH);
+    BuildScheduler::apply_pending_invalidations(&mut session);
     session.st_mut().set_build_status(file_a, BuildSteps::ARCH, BuildStatus::DONE);
     assert_eq!(session.st().build_status(file_a, BuildSteps::ARCH), BuildStatus::DONE);
     assert_eq!(session.st().build_status(file_a, BuildSteps::ARCH_EVAL), BuildStatus::PENDING);
@@ -129,6 +130,7 @@ pub fn test_buildsteps_steps(mut session: SessionInfo) {
 
     //now reset it and test it with build_now
     BuildScheduler::invalidate(&mut session, file_a.as_source_file_key().unwrap(), BuildSteps::ARCH);
+    BuildScheduler::apply_pending_invalidations(&mut session);
     assert_eq!(session.st().build_status(file_a, BuildSteps::ARCH), BuildStatus::PENDING);
     BuildScheduler::build_now(&mut session, file_a, BuildSteps::ARCH);
     assert_eq!(session.st().build_status(file_a, BuildSteps::ARCH), BuildStatus::DONE);
@@ -159,6 +161,7 @@ pub fn test_invalidate_resets_methods(mut session: SessionInfo) {
 
     for step in [BuildSteps::ARCH_EVAL, BuildSteps::VALIDATION] {
         BuildScheduler::invalidate(&mut session, file_a, step);
+        BuildScheduler::apply_pending_invalidations(&mut session);
         assert_method(&session, BuildStatus::PENDING, BuildStatus::PENDING);
         // without validation, the methods are still built (requests need them), but not validated
         BuildScheduler::process_rebuilds(&mut session, true);
@@ -168,22 +171,17 @@ pub fn test_invalidate_resets_methods(mut session: SessionInfo) {
     }
 }
 
-/// While something is being built, an invalidation is only requested, as the build in progress
-/// may still use what it would remove. It is applied at the end of the build phase, and queues the
-/// symbols to build again.
+/// An invalidation is only requested, as a build in progress may still use what it would remove. It
+/// is applied by `apply_pending_invalidations`, and queues the symbols to build again.
 pub fn test_invalidate_is_deferred_while_building(mut session: SessionInfo) {
     let module_dir = build_module(&mut session);
 
     let file_a = get_file(&session, &module_dir, "file_a").as_source_file_key().unwrap();
     let method = get_method_a(&session, file_a);
 
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_a, BuildSteps::ARCH_EVAL);
-        assert_eq!(session.st().build_status(file_a.into(), BuildSteps::ARCH_EVAL), BuildStatus::DONE);
-        assert_eq!(session.st().build_status(method, BuildSteps::ARCH_EVAL), BuildStatus::DONE);
-    });
-    // the invalidation waits for the end of the build phase
+    BuildScheduler::invalidate(&mut session, file_a, BuildSteps::ARCH_EVAL);
     assert_eq!(session.st().build_status(file_a.into(), BuildSteps::ARCH_EVAL), BuildStatus::DONE);
+    assert_eq!(session.st().build_status(method, BuildSteps::ARCH_EVAL), BuildStatus::DONE);
 
     BuildScheduler::apply_pending_invalidations(&mut session);
     assert_eq!(session.st().build_status(file_a.into(), BuildSteps::ARCH_EVAL), BuildStatus::PENDING);
@@ -207,12 +205,10 @@ pub fn test_invalidate_file_being_built(mut session: SessionInfo) {
     BuildScheduler::process_rebuilds(&mut session, true);
     assert_eq!(session.st().build_status(method, BuildSteps::ARCH_EVAL), BuildStatus::DONE);
 
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        // invalidated during its own validation
-        session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::IN_PROGRESS);
-        BuildScheduler::invalidate(session, file_a, BuildSteps::VALIDATION);
-        session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::DONE);
-    });
+    // invalidated during its own validation
+    session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::IN_PROGRESS);
+    BuildScheduler::invalidate(&mut session, file_a, BuildSteps::VALIDATION);
+    session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::DONE);
     BuildScheduler::apply_pending_invalidations(&mut session);
 
     assert_eq!(session.st().build_status(file_a.into(), BuildSteps::VALIDATION), BuildStatus::PENDING);
@@ -236,12 +232,11 @@ pub fn test_dependent_built_before_the_reset_is_invalidated(mut session: Session
 
     // file_c waits for its ARCH_EVAL, in the same phase as the build invalidating file_a
     BuildScheduler::invalidate(&mut session, file_c, BuildSteps::ARCH_EVAL);
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_a, BuildSteps::ARCH_EVAL);
-        // file_c is built before file_a is reset, with what file_a built before
-        session.st_mut().set_build_status(file_c.into(), BuildSteps::ARCH_EVAL, BuildStatus::IN_PROGRESS);
-        session.st_mut().set_build_status(file_c.into(), BuildSteps::ARCH_EVAL, BuildStatus::DONE);
-    });
+    BuildScheduler::apply_pending_invalidations(&mut session);
+    BuildScheduler::invalidate(&mut session, file_a, BuildSteps::ARCH_EVAL);
+    // file_c is built before file_a is reset, with what file_a built before
+    session.st_mut().set_build_status(file_c.into(), BuildSteps::ARCH_EVAL, BuildStatus::IN_PROGRESS);
+    session.st_mut().set_build_status(file_c.into(), BuildSteps::ARCH_EVAL, BuildStatus::DONE);
     BuildScheduler::apply_pending_invalidations(&mut session);
 
     assert_eq!(session.st().build_status(file_a.into(), BuildSteps::ARCH_EVAL), BuildStatus::PENDING);
@@ -253,22 +248,19 @@ pub fn test_dependent_built_before_the_reset_is_invalidated(mut session: Session
     assert_eq!(session.st().build_status(file_c.into(), BuildSteps::VALIDATION), BuildStatus::DONE);
 }
 
-/// The invalidations applied while they are still deferred, as `process_rebuilds` does at the end of each phase,
-/// reset the dependents too: the builds of the next phase must not use what they built before.
+/// The invalidations applied at the end of a phase of `process_rebuilds` reset the dependents too: the builds
+/// of the next phase must not use what they built before.
 pub fn test_dependents_reset_when_applied_while_deferred(mut session: SessionInfo) {
     let module_dir = build_module(&mut session);
 
     let file_a = get_file(&session, &module_dir, "file_a").as_source_file_key().unwrap();
     let file_c = get_file(&session, &module_dir, "file_c").as_source_file_key().unwrap();
 
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_a, BuildSteps::ARCH_EVAL);
-        // the end of a phase of process_rebuilds, that defers the invalidations until it ends
-        BuildScheduler::apply_pending_invalidations(session);
-        assert_eq!(arch_eval_status(session, file_a), BuildStatus::PENDING);
-        assert_eq!(arch_eval_status(session, file_c), BuildStatus::PENDING,
-            "file_c inherits ClassA: its ARCH_EVAL depends on the one of file_a");
-    });
+    BuildScheduler::invalidate(&mut session, file_a, BuildSteps::ARCH_EVAL);
+    BuildScheduler::apply_pending_invalidations(&mut session);
+    assert_eq!(arch_eval_status(&session, file_a), BuildStatus::PENDING);
+    assert_eq!(arch_eval_status(&session, file_c), BuildStatus::PENDING,
+        "file_c inherits ClassA: its ARCH_EVAL depends on the one of file_a");
 
     BuildScheduler::process_rebuilds(&mut session, false);
     assert_eq!(session.st().build_status(file_a.into(), BuildSteps::VALIDATION), BuildStatus::DONE);
@@ -285,6 +277,7 @@ fn queue_arch_eval_of_a_and_c(session: &mut SessionInfo, module_dir: &str) -> (S
     let file_a = get_file(session, module_dir, "file_a").as_source_file_key().unwrap();
     let file_c = get_file(session, module_dir, "file_c").as_source_file_key().unwrap();
     BuildScheduler::invalidate(session, file_a, BuildSteps::ARCH_EVAL);
+    BuildScheduler::apply_pending_invalidations(session);
     assert_eq!(arch_eval_status(session, file_a), BuildStatus::PENDING);
     assert_eq!(arch_eval_status(session, file_c), BuildStatus::PENDING);
     (file_a, file_c)
@@ -302,9 +295,7 @@ pub fn test_invalidation_applied_at_the_end_of_the_phase(mut session: SessionInf
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::PENDING);
 
     // a build of the phase invalidates file_a, already built
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_a, BuildSteps::ARCH_EVAL);
-    });
+    BuildScheduler::invalidate(&mut session, file_a, BuildSteps::ARCH_EVAL);
 
     // file_c is still in the ARCH_EVAL phase: the invalidation waits
     assert!(BuildScheduler::build_one(&mut session, entry, false));
@@ -334,9 +325,7 @@ pub fn test_invalidation_of_a_file_not_built_yet_is_overtaken(mut session: Sessi
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::DONE);
 
     // a build of the phase invalidates file_c, still waiting for its ARCH_EVAL
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_c, BuildSteps::ARCH_EVAL);
-    });
+    BuildScheduler::invalidate(&mut session, file_c, BuildSteps::ARCH_EVAL);
 
     assert!(BuildScheduler::build_one(&mut session, entry, false));
     assert_eq!(arch_eval_status(&session, file_c), BuildStatus::DONE);
@@ -349,13 +338,11 @@ pub fn test_invalidation_of_a_file_not_built_yet_is_overtaken(mut session: Sessi
 /// Invalidate the ARCH_EVAL of `file` during its ARCH_EVAL, from the build of `nested` nested in its build (see
 /// `BuildScheduler::build_now`), and apply the invalidation once the ARCH_EVAL of `file` is done.
 fn invalidate_from_nested_build(session: &mut SessionInfo, file: SourceFileKey, nested: BuildableSymbolKey) {
-    BuildScheduler::defer_invalidations(session, |session| {
-        session.st_mut().set_build_status(file.into(), BuildSteps::ARCH_EVAL, BuildStatus::IN_PROGRESS);
-        BuildScheduler::nested_build(session, nested, |session| {
-            BuildScheduler::invalidate(session, file, BuildSteps::ARCH_EVAL);
-        });
-        session.st_mut().set_build_status(file.into(), BuildSteps::ARCH_EVAL, BuildStatus::DONE);
+    session.st_mut().set_build_status(file.into(), BuildSteps::ARCH_EVAL, BuildStatus::IN_PROGRESS);
+    BuildScheduler::nested_build(session, nested, |session| {
+        BuildScheduler::invalidate(session, file, BuildSteps::ARCH_EVAL);
     });
+    session.st_mut().set_build_status(file.into(), BuildSteps::ARCH_EVAL, BuildStatus::DONE);
     BuildScheduler::apply_pending_invalidations(session);
 }
 
@@ -370,10 +357,12 @@ pub fn test_invalidate_file_being_built_from_a_nested_build(mut session: Session
     let method = get_method_a(&session, file_a);
 
     BuildScheduler::invalidate(&mut session, file_a, BuildSteps::ARCH_EVAL);
+    BuildScheduler::apply_pending_invalidations(&mut session);
     invalidate_from_nested_build(&mut session, file_a, method);
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::DONE);
 
     BuildScheduler::invalidate(&mut session, file_a, BuildSteps::ARCH_EVAL);
+    BuildScheduler::apply_pending_invalidations(&mut session);
     invalidate_from_nested_build(&mut session, file_a, file_c.into());
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::PENDING);
 
@@ -392,9 +381,7 @@ pub fn test_overtaken_invalidation_queues_the_file(mut session: SessionInfo) {
     session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::PENDING);
     assert_eq!(BuildScheduler::get_rebuild_queue_size(&mut session), 0);
 
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_a, BuildSteps::VALIDATION);
-    });
+    BuildScheduler::invalidate(&mut session, file_a, BuildSteps::VALIDATION);
     BuildScheduler::apply_pending_invalidations(&mut session);
 
     BuildScheduler::process_rebuilds(&mut session, false);
@@ -409,13 +396,12 @@ pub fn test_invalidate_earlier_step_of_file_being_built(mut session: SessionInfo
     let file_a = get_file(&session, &module_dir, "file_a").as_source_file_key().unwrap();
     // file_a waits for its validation
     BuildScheduler::invalidate(&mut session, file_a, BuildSteps::VALIDATION);
+    BuildScheduler::apply_pending_invalidations(&mut session);
 
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        // its ARCH_EVAL is invalidated during its validation
-        session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::IN_PROGRESS);
-        BuildScheduler::invalidate(session, file_a, BuildSteps::ARCH_EVAL);
-        session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::DONE);
-    });
+    // its ARCH_EVAL is invalidated during its validation
+    session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::IN_PROGRESS);
+    BuildScheduler::invalidate(&mut session, file_a, BuildSteps::ARCH_EVAL);
+    session.st_mut().set_build_status(file_a.into(), BuildSteps::VALIDATION, BuildStatus::DONE);
     BuildScheduler::apply_pending_invalidations(&mut session);
     assert_eq!(arch_eval_status(&session, file_a), BuildStatus::PENDING);
 
