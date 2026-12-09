@@ -7,6 +7,7 @@ mod test_cached_property;
 mod test_completion_trigger_kind;
 mod test_delete_dir_while_open;
 mod test_follow_ref;
+mod test_isinstance_narrowing;
 mod test_standalone_file_lifecycle;
 mod test_type_hints;
 mod test_unicode;
@@ -43,6 +44,7 @@ use crate::{
     },
     test_type_hints::{test_function_return_type_hint, test_with_statement_type_from_enter},
     test_unicode::test_unicode_file_lifecycle,
+    test_isinstance_narrowing::test_isinstance_narrowing_suite,
     test_unpack::test_unpack,
     test_untitled::test_untitled_file_lifecycle,
 };
@@ -55,6 +57,7 @@ fn test_expressions() {
         &test_follow_ref,
         &test_function_return_type_hint,
         &test_with_statement_type_from_enter,
+        &test_isinstance_narrowing_suite,
         &test_unpack,
     ]);
 }
