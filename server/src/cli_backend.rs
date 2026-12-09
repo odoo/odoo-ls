@@ -187,7 +187,7 @@ impl CliBackend {
 
         let mut server = SyncOdoo::new();
         let (s, r) = crossbeam_channel::unbounded();
-        let mut session = SessionInfo::new_from_custom_channel(s.clone(), r.clone(), None, &mut server);
+        let (mut session, key_removal_token) = SessionInfo::for_cli(s.clone(), r.clone(), &mut server);
         session.sync_odoo.load_odoo_addons = false;
 
         // Add workspace folders once
@@ -210,7 +210,7 @@ impl CliBackend {
         };
         self.reconcile_args_and_config_file(&mut config);
 
-        SyncOdoo::init(&mut session, config);
+        SyncOdoo::init(&mut session, config, &key_removal_token);
 
         let output_path = self.cli.output.clone().unwrap_or(S!("output.json"));
         let file = File::create(output_path.clone());
