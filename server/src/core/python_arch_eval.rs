@@ -710,6 +710,7 @@ impl PythonArchEval {
                 self.diagnostics.extend(create_diag(session, DiagnosticCode::OLS03024, &[], class_stmt.name.range));
             } else {
                 let odoo_builder_diags = PythonOdooBuilder::new(c).load(session);
+                session.sync_odoo.model_classes_cache.clear();
                 self.diagnostics.extend(odoo_builder_diags);
             }
         }

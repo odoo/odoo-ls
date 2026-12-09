@@ -5,6 +5,7 @@ use crate::constants::BuildSteps;
 use crate::utils::HashMap;
 use crate::utils::HashSet;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use crate::constants::OYarn;
 use crate::core::symbols::symbol_keys::ModelSymbolKey;
@@ -419,9 +420,7 @@ impl ModelClassesWalker {
     /// Returns the classes of the next model, and whether this model is reached through `_inherits`
     /// (in which case only its fields are visible).
     /// Models reached with `_inherit` are always returned before the ones reached through `_inherits`.
-    pub fn next_model(&mut self, session: &SessionInfo, from_module: Option<ModuleKey>) -> Option<(Vec<ClassKey>, bool)> {
-        let st = &session.sync_odoo.symbol_table;
-        let model_mgr = &session.sync_odoo.model_mgr;
+    pub fn next_model(&mut self, session: &mut SessionInfo, from_module: Option<ModuleKey>) -> Option<(Rc<[ClassKey]>, bool)> {
         // visited is checked on pop, so that a model reached with both `_inherit` and `_inherits` is kept in the `_inherit` part
         let model_key = loop {
             let model_key = match self.inherit_queue.pop_front() {
@@ -435,7 +434,17 @@ impl ModelClassesWalker {
                 break model_key;
             }
         };
-        let classes = Model::filter_by_module(model_mgr[model_key].get_python_symbols(st), st, from_module).collect::<Vec<_>>();
+        let classes = match session.sync_odoo.model_classes_cache.get(&(model_key, from_module)) {
+            Some(classes) => classes.clone(),
+            None => {
+                let st = &session.sync_odoo.symbol_table;
+                let classes: Rc<[ClassKey]> = Model::filter_by_module(session.sync_odoo.model_mgr[model_key].get_python_symbols(st), st, from_module).collect();
+                session.sync_odoo.model_classes_cache.insert((model_key, from_module), classes.clone());
+                classes
+            }
+        };
+        let st = &session.sync_odoo.symbol_table;
+        let model_mgr = &session.sync_odoo.model_mgr;
         for &class_key in classes.iter() {
             let Some(model_data) = &st[class_key]._model else {continue};
             for inherit in model_data.inherit.iter() {

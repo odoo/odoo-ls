@@ -13,6 +13,7 @@ mod test_inherits_of_mixin;
 mod test_instance_attributes;
 mod test_language;
 mod test_ls;
+mod test_model_classes;
 mod test_module_lifecycle;
 mod test_object_members;
 mod test_references;
@@ -54,6 +55,7 @@ use crate::{
         test_no_false_positives_from_res_lang_csv,
     },
     test_ls::test_structure,
+    test_model_classes::test_model_classes_after_edit,
     test_xml_fields::{test_xml_fields_def_hover_completion, test_xml_fields_diagnostics},
     test_references::test_references,
     test_semantic_tokens::test_semantic_tokens_python,
@@ -104,6 +106,7 @@ fn test_get_symbol() {
         &test_xml_hover,
         &test_xml_definition,
         &test_definition,
+        &test_model_classes_after_edit,
         &test_instance_attributes_definition,
         &test_inherits_of_mixin,
         &test_inherits_of_mixin_xml,
