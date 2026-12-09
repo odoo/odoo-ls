@@ -786,7 +786,7 @@ impl SyncOdoo {
             reporter.report_progress(i as u32 * BUILD_PHASE_WEIGHT / n_modules as u32);
 
             if let Some(mut builder) = PythonArchBuilder::new(session.st(), main_entry, module.into()) {
-                BuildScheduler::defer_invalidations(session, |session| builder.load_arch(session));
+                builder.load_arch(session);
             }
             // Drain build queues, skip validation
             while BuildScheduler::build_one(session, main_entry, false) {
@@ -917,9 +917,7 @@ impl SyncOdoo {
         false
     }
     pub fn unload_path(session: &mut SessionInfo, path: &Path) {
-        // Unloading a file can invalidate the same dependents many times (once per model it defines, and once
-        // for the file itself): defer the invalidations to reset each dependent only once.
-        BuildScheduler::defer_invalidations(session, |session| Self::unload_path_impl(session, path));
+        Self::unload_path_impl(session, path);
         BuildScheduler::apply_pending_invalidations(session);
     }
 

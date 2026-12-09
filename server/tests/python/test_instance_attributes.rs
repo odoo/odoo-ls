@@ -69,10 +69,8 @@ pub fn test_ext_symbols_removed_after_the_build(mut session: SessionInfo) {
     let count = session.st().get_ext_symbol(test_class, "count");
     assert_eq!(count.len(), 1, "`self.count` should be injected into Test");
 
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_symbol, BuildSteps::VALIDATION);
-        assert_eq!(session.st().get_ext_symbol(test_class, "count"), count, "kept while something is being built");
-    });
+    BuildScheduler::invalidate(&mut session, file_symbol, BuildSteps::VALIDATION);
+    assert_eq!(session.st().get_ext_symbol(test_class, "count"), count, "kept until the invalidation is applied");
     BuildScheduler::apply_pending_invalidations(&mut session);
     assert!(session.st().get_ext_symbol(test_class, "count").is_empty());
     assert!(!session.st().is_key_valid(count[0]));

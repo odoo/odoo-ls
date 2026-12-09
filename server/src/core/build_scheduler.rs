@@ -75,16 +75,6 @@ impl BuildScheduler {
         }
     }
 
-    /// Run `operation` while deferring the invalidations it requests, until the next call to
-    /// `apply_pending_invalidations` (see `invalidate`). Used for the builds, and for
-    /// operations that invalidate the same symbols many times.
-    pub fn defer_invalidations<R>(session: &mut SessionInfo, operation: impl FnOnce(&mut SessionInfo) -> R) -> R {
-        bs!(session).pending_invalidations.begin_deferral();
-        let result = operation(session);
-        bs!(session).pending_invalidations.end_deferral();
-        result
-    }
-
     /// Run `build`, that builds `symbol` for `build_now`: nested in the builds in progress, if any, as they wait
     /// for it. The invalidations it requests for them are not overtaken by their builds (see `is_innermost_build`).
     pub fn nested_build<R>(session: &mut SessionInfo, symbol: impl Into<BuildableSymbolKey>, build: impl FnOnce(&mut SessionInfo) -> R) -> R {
@@ -108,22 +98,15 @@ impl BuildScheduler {
         bs!(session).pending_invalidations.set_hold_sub_functions(hold);
     }
 
-    /// Invalidate `symbol` from `step`: it is reset to `step` and queued to be built again, and so are the
-    /// steps of its dependents that depend on it.
-    ///
-    /// As this function can delete symbols (ext_symbols), it should not be run inside any build. That's why the
-    /// build loops defer the invalidations, and apply them at the end of each build phase (see `build_one`). Use
-    /// `defer_invalidations` if you have to use this method in another build scope, to avoid cache misses.
+    /// Request to invalidate `symbol` from `step`: once applied by `apply_pending_invalidations`, it is reset to
+    /// `step` and queued to be built again, and so are the steps of its dependents that depend on it.
+    /// `process_rebuilds` applies the requests when it starts, and the build loops at the end of each build phase
+    /// (see `build_one`). Resetting can remove symbols (ext symbols), which must not happen inside a build.
     pub fn invalidate(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps) {
         Self::request_reset(session, symbol, step);
-        let pending = &mut bs!(session).pending_invalidations;
-        if pending.are_deferred() {
-            // The dependents are read once `symbol` is reset: until then, a symbol can be built with what `symbol`
-            // built before, and register as its dependent. It has to be built again too.
-            pending.request_dependents_invalidation(symbol, step);
-        } else {
-            Self::invalidate_dependents(session, symbol, step);
-        }
+        // The dependents are read once `symbol` is reset: until then, a symbol can be built with what `symbol`
+        // built before, and register as its dependent. It has to be built again too.
+        bs!(session).pending_invalidations.request_dependents_invalidation(symbol, step);
     }
 
     /// Invalidate the steps of the dependents of `symbol` (and of the files of `symbol` if it's a module or a
@@ -166,12 +149,8 @@ impl BuildScheduler {
         }
     }
 
-    /// Reset `symbol` to `step`, or request it while something is being built (see [`Self::invalidate`])
+    /// Request to reset `symbol` to `step` (see [`Self::invalidate`])
     fn request_reset(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps) {
-        if !bs!(session).pending_invalidations.are_deferred() {
-            Self::reset(session, symbol, step);
-            return;
-        }
         let current_step = session.st().get_current_build_step(symbol.into());
         let status = session.st().build_status(symbol.into(), current_step);
         // The reset is overtaken if `symbol` did not build `step` yet: it will build it with what changed. Same
@@ -215,7 +194,7 @@ impl BuildScheduler {
         Self::queue(session, symbol);
     }
 
-    /// Apply the invalidations requested while something was being built (see [`Self::invalidate`]).
+    /// Apply the invalidations requested by [`Self::invalidate`].
     /// Must be called while nothing is being built: at the end of a build phase.
     /// Returns true if anything was invalidated, as symbols may have been queued again.
     pub fn apply_pending_invalidations(session: &mut SessionInfo) -> bool {
@@ -229,10 +208,9 @@ impl BuildScheduler {
                     applied = true;
                 }
             }
-            // after the resets: the dependents request their own resets. They are applied right away, or by the
-            // next turn of the loop if the invalidations are still deferred (`process_rebuilds` defers them until
-            // it ends): they must not wait for the end of the next phase, as its builds would use what the
-            // dependents built before.
+            // after the resets: the dependents request their own resets. They are applied by the next turn of the
+            // loop: they must not wait for the end of the next phase, as its builds would use what the dependents
+            // built before.
             let dependents = bs!(session).pending_invalidations.take_dependents_invalidations();
             for &(symbol, step) in &dependents {
                 if session.st().is_key_valid(symbol) {
@@ -297,7 +275,7 @@ impl BuildScheduler {
         let Some(phase) = Self::phase_of_next_symbol(session, validation, validation) else {
             return false;
         };
-        Self::defer_invalidations(session, |session| match phase {
+        match phase {
             BuildPhase::Arch => {
                 if let Some(symbol) = bs!(session).rebuild_arch.pop_front_valid(&session.sync_odoo.symbol_table)
                 && let Some(python_buildable) = symbol.as_python_buildable()
@@ -319,7 +297,7 @@ impl BuildScheduler {
                     Self::validate(session, symbol.into(), entry);
                 }
             },
-        });
+        }
         true
     }
 
@@ -550,7 +528,7 @@ impl BuildScheduler {
     /// Build the queued symbols, phase by phase (see `BuildPhase`). The invalidations requested by the builds of a
     /// phase are applied at its end, and queue again the symbols to rebuild (see `invalidate`).
     pub fn process_rebuilds(session: &mut SessionInfo, no_validation: bool) -> bool {
-        let result = Self::defer_invalidations(session, |session| Self::process_rebuilds_impl(session, no_validation));
+        let result = Self::process_rebuilds_impl(session, no_validation);
         bs!(session).rebuilds.clear();
         bs!(session).refused_rebuilds.clear();
         result
@@ -717,7 +695,7 @@ impl BuildScheduler {
         // prevents dependency cycles
         let mut visited = HashSet::default();
         let symbol = symbol.into();
-        Self::defer_invalidations(session, |session| Self::build_now_impl(session, symbol, step, &mut visited))
+        Self::build_now_impl(session, symbol, step, &mut visited)
     }
 
     /// Helper for build_now. Mutually recursive with build_now_dependencies.

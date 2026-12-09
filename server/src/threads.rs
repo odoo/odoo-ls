@@ -146,6 +146,8 @@ impl <'a> SessionInfo<'a> {
         }
         SyncOdoo::unload_path(session, path);
         Odoo::on_new_path(session, &path.sanitize_cow());
+        // queue the symbols invalidated by `on_new_path` before reading the queue size
+        BuildScheduler::apply_pending_invalidations(session);
         if (!forced_delay || session.delayed_process_sender.is_none()) && !session.sync_odoo.need_rebuild
             && BuildScheduler::get_rebuild_queue_size(session) < 10 {
                 BuildScheduler::process_rebuilds(session, false);

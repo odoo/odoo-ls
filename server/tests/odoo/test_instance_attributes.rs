@@ -38,6 +38,7 @@ pub fn test_instance_attributes_definition(mut session: SessionInfo) {
     let asset_paths = asset_paths[0];
     let ir_asset_file = session.st().get_file(asset_paths).unwrap();
     BuildScheduler::invalidate(&mut session, ir_asset_file, BuildSteps::VALIDATION);
+    BuildScheduler::apply_pending_invalidations(&mut session);
     assert!(session.st().get_ext_symbol(asset_paths, "memo").is_empty());
     // as done before a goto definition request
     BuildScheduler::process_rebuilds(&mut session, true);
