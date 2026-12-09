@@ -3,7 +3,7 @@ use std::{collections::VecDeque, path::Path, sync::atomic::Ordering};
 use lsp_types::MessageType;
 use tracing::{error, info, trace, warn};
 
-use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, model::Model, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, storage::FileSystemSymbolParent, symbol_keys::{BuildableSymbolKey, KeyValidator, SourceFileKey, SymbolKey}, symbol_table_impl::{CreateError, MemberCache}}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::SessionInfo, utils::{HashMap, HashSet}};
+use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, model::Model, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, storage::FileSystemSymbolParent, symbol_keys::{BuildableSymbolKey, KeyValidator, SourceFileKey, SymbolKey}, symbol_table_impl::{CreateError, MemberCache}}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::{KeyRemovalToken, SessionInfo}, utils::{HashMap, HashSet}};
 
 mod pending_invalidations;
 use pending_invalidations::PendingInvalidations;
@@ -177,10 +177,10 @@ impl BuildScheduler {
     /// Reset `symbol` to `step` and queue it to be built again. Its sub functions are reset too, to be built
     /// again before its validation, and the ext symbols it injected if its ARCH_EVAL is reset, as it injects
     /// them again.
-    fn reset(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps) {
+    fn reset(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps, key_removal_token: &KeyRemovalToken) {
         let already_queued = session.st().build_status(symbol.into(), step) == BuildStatus::PENDING
             && Self::is_queued(session, symbol);
-        let functions_reset = Self::invalidate_sub_functions(session, symbol);
+        let functions_reset = Self::invalidate_sub_functions(session, symbol, key_removal_token);
         if already_queued && !functions_reset {
             // already waiting for `step` with the same functions to build: nothing to reset or queue again
             return;
@@ -188,7 +188,7 @@ impl BuildScheduler {
         if step <= BuildSteps::ARCH_EVAL {
             // cached members may be ext symbols of `symbol`
             MemberCache::clear(session);
-            session.st_mut().remove_ext_symbols(symbol.into());
+            session.st_mut().remove_ext_symbols(symbol.into(), key_removal_token);
         }
         session.st_mut().reset_build_status(symbol.into(), step, BuildStatus::PENDING);
         Self::queue(session, symbol);
@@ -197,14 +197,14 @@ impl BuildScheduler {
     /// Apply the invalidations requested by [`Self::invalidate`].
     /// Must be called while nothing is being built: at the end of a build phase.
     /// Returns true if anything was invalidated, as symbols may have been queued again.
-    pub fn apply_pending_invalidations(session: &mut SessionInfo) -> bool {
+    pub fn apply_pending_invalidations(session: &mut SessionInfo, key_removal_token: &KeyRemovalToken) -> bool {
         let mut applied = false;
         loop {
             let resets = bs!(session).pending_invalidations.take_resets();
             for &(symbol, step) in &resets {
                 // not if the step was built too many times by the current rebuild, invalidated in a loop
                 if session.st().is_key_valid(symbol) && Self::may_reset(session, symbol, step) {
-                    Self::reset(session, symbol, step);
+                    Self::reset(session, symbol, step, key_removal_token);
                     applied = true;
                 }
             }
@@ -226,10 +226,10 @@ impl BuildScheduler {
             if session.st().build_status(file.into(), BuildSteps::VALIDATION) == BuildStatus::DONE {
                 // the validation of `file` used the evaluations of its functions: validate it again with
                 // them (resetting its sub functions, and queuing them with its validation)
-                Self::reset(session, file, BuildSteps::VALIDATION);
+                Self::reset(session, file, BuildSteps::VALIDATION, key_removal_token);
             } else {
                 // its functions are queued with its validation, still to come
-                Self::invalidate_sub_functions(session, file);
+                Self::invalidate_sub_functions(session, file, key_removal_token);
             }
             applied = true;
         }
@@ -242,7 +242,7 @@ impl BuildScheduler {
     /// something is being built, see [`Self::invalidate`].
     /// Returns true if a function has been reset now (and so may have to be queued again). Always false if
     /// the invalidation is held.
-    pub fn invalidate_sub_functions(session: &mut SessionInfo, target: SourceFileKey) -> bool {
+    pub fn invalidate_sub_functions(session: &mut SessionInfo, target: SourceFileKey, key_removal_token: &KeyRemovalToken) -> bool {
         let pending = &mut bs!(session).pending_invalidations;
         if pending.are_sub_functions_held() {
             pending.request_sub_functions_invalidation(target);
@@ -257,7 +257,7 @@ impl BuildScheduler {
             // the ext symbols injected by the function are created again by its ARCH_EVAL
             // (and cached members may be some of them, or depend on its evaluations)
             MemberCache::clear(session);
-            session.st_mut().remove_ext_symbols(func_key.into());
+            session.st_mut().remove_ext_symbols(func_key.into(), key_removal_token);
             session.st_mut()[func_key].evaluations.clear();
             session.st_mut().reset_build_status(func_key.into(), BuildSteps::ARCH_EVAL, BuildStatus::PENDING);
             reset = true;
@@ -271,8 +271,8 @@ impl BuildScheduler {
     /// The invalidations requested by the builds of a phase (see `BuildPhase`) are applied once the phase is
     /// over: when the next item to build is in another phase (see `phase_of_next_symbol`).
     /// Returns false once the queues to build are empty (the ARCH and ARCH_EVAL ones only, without `validation`).
-    pub fn build_one(session: &mut SessionInfo, entry: EntryPointKey, validation: bool) -> bool {
-        let Some(phase) = Self::phase_of_next_symbol(session, validation, validation) else {
+    pub fn build_one(session: &mut SessionInfo, entry: EntryPointKey, validation: bool, key_removal_token: &KeyRemovalToken) -> bool {
+        let Some(phase) = Self::phase_of_next_symbol(session, validation, validation, key_removal_token) else {
             return false;
         };
         match phase {
@@ -323,23 +323,23 @@ impl BuildScheduler {
     /// The phase of the next item to build (see `first_queued_phase`), or `None` if there is nothing left to build.
     /// If it is not the phase of the last item built, the phase of the last item is over: the invalidations
     /// its builds requested are applied first. They can queue symbols again, in any phase.
-    fn phase_of_next_symbol(session: &mut SessionInfo, functions: bool, validation: bool) -> Option<BuildPhase> {
+    fn phase_of_next_symbol(session: &mut SessionInfo, functions: bool, validation: bool, key_removal_token: &KeyRemovalToken) -> Option<BuildPhase> {
         loop {
             let next = Self::first_queued_phase(session, functions, validation);
             if next.is_some() && next == bs!(session).phase {
                 return next;
             }
             bs!(session).phase = next;
-            if !Self::apply_pending_invalidations(session) {
+            if !Self::apply_pending_invalidations(session, key_removal_token) {
                 return next;
             }
         }
     }
 
     /// Apply the pending invalidations before leaving a build loop in the middle of a phase
-    fn end_phase(session: &mut SessionInfo) {
+    fn end_phase(session: &mut SessionInfo, key_removal_token: &KeyRemovalToken) {
         bs!(session).phase = None;
-        Self::apply_pending_invalidations(session);
+        Self::apply_pending_invalidations(session, key_removal_token);
     }
 
     /// Build the `step` (ARCH or ARCH_EVAL) of the next function in its queue, if any
@@ -527,14 +527,14 @@ impl BuildScheduler {
 
     /// Build the queued symbols, phase by phase (see `BuildPhase`). The invalidations requested by the builds of a
     /// phase are applied at its end, and queue again the symbols to rebuild (see `invalidate`).
-    pub fn process_rebuilds(session: &mut SessionInfo, no_validation: bool) -> bool {
-        let result = Self::process_rebuilds_impl(session, no_validation);
+    pub fn process_rebuilds(session: &mut SessionInfo, no_validation: bool, key_removal_token: &KeyRemovalToken) -> bool {
+        let result = Self::process_rebuilds_impl(session, no_validation, key_removal_token);
         bs!(session).rebuilds.clear();
         bs!(session).refused_rebuilds.clear();
         result
     }
 
-    fn process_rebuilds_impl(session: &mut SessionInfo, no_validation: bool) -> bool {
+    fn process_rebuilds_impl(session: &mut SessionInfo, no_validation: bool, key_removal_token: &KeyRemovalToken) -> bool {
         session.sync_odoo.interrupt_rebuild.store(false, Ordering::SeqCst);
         if session.sync_odoo.watched_file_updates > MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART {
             return false;
@@ -542,7 +542,7 @@ impl BuildScheduler {
         BuildScheduler::add_from_self_reload(session);
         session.sync_odoo.import_cache = Some(ImportCache::default());
         // invalidations requested by builds done out of this loop, for a request for example
-        Self::end_phase(session);
+        Self::end_phase(session, key_removal_token);
 
         //workdone progress
         let mut reporter = Self::has_work(session)
@@ -553,7 +553,7 @@ impl BuildScheduler {
                 break;
             }
             // functions are built even without validation: requests need them (instance attributes, return types...)
-            let Some(phase) = Self::phase_of_next_symbol(session, true, !no_validation) else {
+            let Some(phase) = Self::phase_of_next_symbol(session, true, !no_validation, key_removal_token) else {
                 // the validations are left to the delayed rebuild, if any
                 if no_validation && !bs!(session).rebuild_validation.is_empty() {
                     session.request_delayed_rebuild();
@@ -608,7 +608,7 @@ impl BuildScheduler {
                         session.sync_odoo.interrupt_rebuild.store(false, Ordering::SeqCst);
                         session.log_message(MessageType::INFO, S!("Rebuild interrupted"));
                         // the request runs while nothing is being built
-                        Self::end_phase(session);
+                        Self::end_phase(session, key_removal_token);
                         return true;
                     }
                     match phase {
@@ -666,6 +666,7 @@ impl BuildScheduler {
         false
     }
 
+    /// No symbol key removal allowed.
     fn validate(session: &mut SessionInfo, sym_key: SymbolKey, entry: EntryPointKey) {
         match sym_key {
             SymbolKey::XmlFile(xml) => {
@@ -689,8 +690,9 @@ impl BuildScheduler {
         }
     }
 
-    /* Ask for an immediate rebuild of the given symbol if possible.
+    /** Ask for an immediate rebuild of the given symbol if possible.
      */
+    /// No symbol key removal allowed.
     pub fn build_now(session: &mut SessionInfo, symbol: impl Into<BuildableSymbolKey>, step: BuildSteps) {
         // prevents dependency cycles
         let mut visited = HashSet::default();

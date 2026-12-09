@@ -136,7 +136,7 @@ impl <'a> SessionInfo<'a> {
     * path: path of the file
     * forced_delay: indicate that we want to force a delay
      */
-    pub fn request_update_file_index(session: &mut SessionInfo, path: &Path, forced_delay: bool) {
+    pub fn request_update_file_index(session: &mut SessionInfo, path: &Path, forced_delay: bool, key_removal_token: &KeyRemovalToken) {
         if forced_delay {
             session.sync_odoo.watched_file_updates += 1;
         }
@@ -144,13 +144,13 @@ impl <'a> SessionInfo<'a> {
             let _ = session.delayed_process_sender.as_ref().unwrap().send(DelayedProcessingMessage::RESTART);
             return;
         }
-        SyncOdoo::unload_path(session, path);
-        Odoo::on_new_path(session, &path.sanitize_cow());
+        SyncOdoo::unload_path(session, path, key_removal_token);
+        Odoo::on_new_path(session, &path.sanitize_cow(), key_removal_token);
         // queue the symbols invalidated by `on_new_path` before reading the queue size
-        BuildScheduler::apply_pending_invalidations(session);
+        BuildScheduler::apply_pending_invalidations(session, key_removal_token);
         if (!forced_delay || session.delayed_process_sender.is_none()) && !session.sync_odoo.need_rebuild
             && BuildScheduler::get_rebuild_queue_size(session) < 10 {
-                BuildScheduler::process_rebuilds(session, false);
+                BuildScheduler::process_rebuilds(session, false, key_removal_token);
                 return;
             }
         let _ = session.delayed_process_sender.as_ref().unwrap().send(DelayedProcessingMessage::PROCESS(std::time::Instant::now()));
@@ -179,6 +179,11 @@ impl <'a> SessionInfo<'a> {
             noqas_stack: vec![],
             current_noqa: NoqaInfo::None,
         }
+    }
+
+    /// Only for the CLI main loop (`CliBackend::run`): never call it inside a build.
+    pub(crate) fn for_cli(sender: Sender<Message>, receiver: Receiver<Message>, sync_odoo: &'a mut SyncOdoo) -> (Self, KeyRemovalToken) {
+        (Self::new_from_custom_channel(sender, receiver, None, sync_odoo), KeyRemovalToken(()))
     }
 
     pub fn clone_sender_to_main(&self) -> Option<Sender<ThreadMessage>> {
@@ -407,7 +412,7 @@ pub fn delayed_changes_process_thread(sender_session: Sender<Message>, receiver_
                 current_noqa: NoqaInfo::None,
             };
             info!("Processing delayed file changes...");
-            BuildScheduler::process_rebuilds(&mut session, false);
+            BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken(()));
         }
     }
 }
@@ -465,52 +470,52 @@ pub fn message_processor_thread_main(sync_odoo: Arc<Mutex<SyncOdoo>>,
                     sync_odoo.lock().unwrap().current_request_id = Some(r.id.clone());
                     let (value, error) = match r.method.as_str() {
                         HoverRequest::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            to_value::<Hover>(Odoo::handle_hover(&mut session, serde_json::from_value(r.params).unwrap()))
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            to_value::<Hover>(Odoo::handle_hover(&mut session, serde_json::from_value(r.params).unwrap(), &key_removal_token))
                         },
                         GotoDefinition::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            to_value::<GotoDefinitionResponse>(Odoo::handle_goto_definition(&mut session, serde_json::from_value(r.params).unwrap()))
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            to_value::<GotoDefinitionResponse>(Odoo::handle_goto_definition(&mut session, serde_json::from_value(r.params).unwrap(), &key_removal_token))
                         },
                         GotoDeclaration::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            to_value::<GotoDeclarationResponse>(Odoo::handle_goto_declaration(&mut session, serde_json::from_value(r.params).unwrap()))
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            to_value::<GotoDeclarationResponse>(Odoo::handle_goto_declaration(&mut session, serde_json::from_value(r.params).unwrap(), &key_removal_token))
                         },
                         References::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            to_value::<Vec<Location>>(Odoo::handle_references(&mut session, serde_json::from_value(r.params).unwrap()))
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            to_value::<Vec<Location>>(Odoo::handle_references(&mut session, serde_json::from_value(r.params).unwrap(), &key_removal_token))
                         },
                         DocumentSymbolRequest::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                             to_value::<DocumentSymbolResponse>(Odoo::handle_document_symbols(&mut session, serde_json::from_value(r.params).unwrap()))
                         },
                         WorkspaceSymbolRequest::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                             to_value::<WorkspaceSymbolResponse>(Odoo::handle_workspace_symbols(&mut session, serde_json::from_value(r.params).unwrap()))
                         },
                         WorkspaceSymbolResolve::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                             to_value_not_null::<WorkspaceSymbol>(Odoo::handle_workspace_symbols_resolve(&mut session, serde_json::from_value(r.params).unwrap()))
                         },
                         Completion::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            to_value::<CompletionResponse>(Odoo::handle_autocomplete(&mut session, serde_json::from_value(r.params).unwrap()))
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            to_value::<CompletionResponse>(Odoo::handle_autocomplete(&mut session, serde_json::from_value(r.params).unwrap(), &key_removal_token))
                         },
                         ResolveCompletionItem::METHOD => {
                             // No rebuild: resolving only re-queries tsserver about an item it
                             // already handed us, and the client is blocked on the answer.
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                             to_value_not_null::<CompletionItem>(Odoo::handle_completion_resolve(&mut session, serde_json::from_value(r.params).unwrap()))
                         },
                         SemanticTokensFullRequest::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            to_value::<SemanticTokensResult>(Odoo::handle_semantic_tokens(&mut session, serde_json::from_value(r.params).unwrap()))
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            to_value::<SemanticTokensResult>(Odoo::handle_semantic_tokens(&mut session, serde_json::from_value(r.params).unwrap(), &key_removal_token))
                         },
                         _ => {error!("Request not handled by main thread: {}", r.method); (None, Some(ResponseError{
                             code: 1,
@@ -525,58 +530,58 @@ pub fn message_processor_thread_main(sync_odoo: Arc<Mutex<SyncOdoo>>,
                 ThreadMessage::LSPMessage(Message::Notification(n)) => {
                     match n.method.as_str() {
                         DidOpenTextDocument::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            Odoo::handle_did_open(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            Odoo::handle_did_open(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         DidChangeConfiguration::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                             Odoo::handle_did_change_configuration(&mut session, serde_json::from_value(n.params).unwrap())
                         }
                         DidChangeWorkspaceFolders::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                             Odoo::handle_did_change_workspace_folders(&mut session, serde_json::from_value(n.params).unwrap())
                         }
                         DidChangeTextDocument::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            Odoo::handle_did_change(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            Odoo::handle_did_change(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         DidCloseTextDocument::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            Odoo::handle_did_close(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            Odoo::handle_did_close(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         DidSaveTextDocument::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, false);
-                            Odoo::handle_did_save(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, false, &key_removal_token);
+                            Odoo::handle_did_save(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         DidRenameFiles::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            Odoo::handle_did_rename(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            Odoo::handle_did_rename(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         DidCreateFiles::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            Odoo::handle_did_create(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            Odoo::handle_did_create(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         DidDeleteFiles::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            Odoo::handle_did_delete(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            Odoo::handle_did_delete(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         DidChangeWatchedFiles::METHOD => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            BuildScheduler::process_rebuilds(&mut session, true);
-                            Odoo::handle_did_change_watched_files(&mut session, serde_json::from_value(n.params).unwrap());
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            BuildScheduler::process_rebuilds(&mut session, true, &key_removal_token);
+                            Odoo::handle_did_change_watched_files(&mut session, serde_json::from_value(n.params).unwrap(), &key_removal_token);
                         }
                         "custom/server/register_capabilities" => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                             Odoo::register_capabilities(&mut session);
                         }
                         "custom/server/init" => {
-                            let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
-                            Odoo::init(&mut session);
+                            let (mut session, key_removal_token) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                            Odoo::init(&mut session, &key_removal_token);
                         }
                         Shutdown::METHOD => { warn!("Main thread - got shutdown."); return;} // should be already caught
                         _ => {error!("Notification not handled by main thread: {}", n.method)}
@@ -587,7 +592,7 @@ pub fn message_processor_thread_main(sync_odoo: Arc<Mutex<SyncOdoo>>,
                     return;
                 }
                 ThreadMessage::TsServerDiagnostics(msg) => {
-                    let mut session = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
+                    let (mut session, _) = create_session!(sender_to_s, receiver_to_s, Some(generic_sender_to_main.clone()), sync_odoo, delayed_process_sender);
                     Odoo::handle_tsserver_new_diagnostics(&mut session, msg);
                 },
             }
@@ -598,7 +603,7 @@ pub fn message_processor_thread_main(sync_odoo: Arc<Mutex<SyncOdoo>>,
 #[macro_export]
 macro_rules! create_session {
     ($sender:expr, $receiver:expr, $sender_to_main:expr, $sync_odoo:expr, $delayed_sender:expr) => {{
-        SessionInfo {
+        (SessionInfo {
             sender: $sender.clone(),
             receiver: $receiver.clone(),
             sender_to_main: $sender_to_main,
@@ -606,6 +611,26 @@ macro_rules! create_session {
             delayed_process_sender: Some($delayed_sender.clone()),
             noqas_stack: vec![],
             current_noqa: NoqaInfo::None,
-        }
+        }, KeyRemovalToken(()))
     }};
+}
+
+// The private field means only this module can create it; `for_tests` is the gated exception.
+/// "Why does this exist?", you may ask.
+/// This enables the compiler to prevent you (human or agent) from calling (directly or not)
+/// `SymbolTable::remove` from a point where it is not safe.
+/// Most of the code relies on the assumption that symbol keys are strong, and
+/// so we can safely index the symbol table (e.g. `symbol_table[some_key]`).
+/// Removing keys breaks this assumption.
+/// So this token helps us keep track of which function calls might remove (and invalidate) keys.
+/// Some functions (in particular the ones that build symbols) **cannot** receive this token.
+/// As such, they won't be able to remove keys mid-build.
+pub struct KeyRemovalToken(());
+
+// only available for unit-tests and test binaries
+#[cfg(any(test, feature="test-utils"))]
+impl KeyRemovalToken {
+    pub fn for_tests() -> Self {
+        KeyRemovalToken(())
+    }
 }
