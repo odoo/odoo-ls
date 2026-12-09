@@ -48,11 +48,11 @@ pub trait Buildable: private_accessors::BuildableAccessors {
         }
     }
     /// Sets the build status of the symbol for the given step. You can only set status for the current step or a future step only!
-    /// If you want to reset the status to a previous step, you have to use SymbolTable::invalidate() instead
+    /// If you want to reset the status to a previous step, you have to use BuildScheduler::invalidate() instead
     fn set_build_status(&mut self, step: BuildSteps, status: BuildStatus) {
         if self.get_current_build_step() > step {
             if status != BuildStatus::DONE {
-                panic!("A previous build step should not be changed to a non-DONE status. It should be done through invalidate_build_step() instead")
+                panic!("A previous build step should not be changed to a non-DONE status. It should be done through BuildScheduler::invalidate() instead")
             }
             return;
         }

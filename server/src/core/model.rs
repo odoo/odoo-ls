@@ -14,6 +14,7 @@ use crate::core::symbols::symbol_keys::SymbolKey;
 use crate::core::symbols::symbol_keys::XmlRecordKey;
 use crate::core::symbols::symbol_keys::{ClassKey, ClassWithModule, ModuleKey};
 use crate::core::symbols::storage::SymbolTable;
+use crate::core::build_scheduler::BuildScheduler;
 use crate::threads::SessionInfo;
 use crate::weak_collections::WeakSet;
 
@@ -464,7 +465,7 @@ impl Model {
             let st = session.st_mut();
             let module = st.find_module(dep);
             if module_change.is_none() || module.is_none() || ModuleSymbol::is_in_deps(st, module.unwrap(), &st[module_change.unwrap()].dir_name) {
-                SymbolTable::invalidate(session, dep, BuildSteps::VALIDATION);
+                BuildScheduler::invalidate(session, dep, BuildSteps::VALIDATION);
             }
         }
     }

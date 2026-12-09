@@ -3,7 +3,6 @@ use lsp_types::CompletionResponse;
 use odoo_ls_server::constants::BuildSteps;
 use odoo_ls_server::core::build_scheduler::BuildScheduler;
 use odoo_ls_server::core::odoo::SyncOdoo;
-use odoo_ls_server::core::symbols::SymbolTable;
 use odoo_ls_server::core::symbols::symbol_keys::KeyValidator;
 use odoo_ls_server::features::completion::CompletionFeature;
 use odoo_ls_server::threads::SessionInfo;
@@ -71,10 +70,10 @@ pub fn test_ext_symbols_removed_after_the_build(mut session: SessionInfo) {
     assert_eq!(count.len(), 1, "`self.count` should be injected into Test");
 
     BuildScheduler::defer_invalidations(&mut session, |session| {
-        SymbolTable::invalidate(session, file_symbol, BuildSteps::VALIDATION);
+        BuildScheduler::invalidate(session, file_symbol, BuildSteps::VALIDATION);
         assert_eq!(session.st().get_ext_symbol(test_class, "count"), count, "kept while something is being built");
     });
-    SymbolTable::apply_pending_invalidations(&mut session);
+    BuildScheduler::apply_pending_invalidations(&mut session);
     assert!(session.st().get_ext_symbol(test_class, "count").is_empty());
     assert!(!session.st().is_key_valid(count[0]));
 

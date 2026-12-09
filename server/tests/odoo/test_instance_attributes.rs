@@ -3,7 +3,6 @@ use odoo_ls_server::constants::BuildSteps;
 use odoo_ls_server::core::build_scheduler::BuildScheduler;
 use odoo_ls_server::core::file_mgr::FileInfoKey;
 use odoo_ls_server::core::odoo::SyncOdoo;
-use odoo_ls_server::core::symbols::SymbolTable;
 use odoo_ls_server::core::symbols::symbol_keys::SourceFileKey;
 use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::PathSanitizer;
@@ -38,7 +37,7 @@ pub fn test_instance_attributes_definition(mut session: SessionInfo) {
     assert_eq!(asset_paths.len(), 1, "AssetPaths not found");
     let asset_paths = asset_paths[0];
     let ir_asset_file = session.st().get_file(asset_paths).unwrap();
-    SymbolTable::invalidate(&mut session, ir_asset_file, BuildSteps::VALIDATION);
+    BuildScheduler::invalidate(&mut session, ir_asset_file, BuildSteps::VALIDATION);
     assert!(session.st().get_ext_symbol(asset_paths, "memo").is_empty());
     // as done before a goto definition request
     BuildScheduler::process_rebuilds(&mut session, true);

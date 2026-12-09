@@ -1,5 +1,5 @@
 use crate::{
-    Sy, constants::{BuildStatus, BuildSteps, DEBUG_STEPS, DiagnosticSource, MissingDataSource}, core::{build_scheduler::BuildScheduler, diagnostics::{Diag, create_diag}, entry_point::{EntryPoint, EntryPointType}, file_mgr::FileInfoKey, symbols::{ModuleSymbol, SymbolTable, symbol_keys::{XmlDataKey, XmlId}}}, threads::SessionInfo, utils::TextRanged
+    Sy, constants::{BuildStatus, BuildSteps, DEBUG_STEPS, DiagnosticSource, MissingDataSource}, core::{build_scheduler::BuildScheduler, diagnostics::{Diag, create_diag}, entry_point::{EntryPoint, EntryPointType}, file_mgr::FileInfoKey, symbols::{ModuleSymbol, symbol_keys::{XmlDataKey, XmlId}}}, threads::SessionInfo, utils::TextRanged
 };
 use crate::
     core::{
@@ -109,7 +109,7 @@ impl XmlArchBuilder {
             }
             for file in others {
                 if session.st().build_status(file.into(), BuildSteps::VALIDATION) == BuildStatus::DONE {
-                    SymbolTable::invalidate(session, file, BuildSteps::VALIDATION);
+                    BuildScheduler::invalidate(session, file, BuildSteps::VALIDATION);
                 }
             }
             {

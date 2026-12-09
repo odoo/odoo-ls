@@ -791,7 +791,7 @@ impl SyncOdoo {
 
         // Run the held invalidations of sub functions
         BuildScheduler::hold_sub_functions_invalidations(session, false);
-        SymbolTable::apply_pending_invalidations(session);
+        BuildScheduler::apply_pending_invalidations(session);
         // Drain validation queue
         let total_items = BuildScheduler::validation_queue_len(session) as u32;
         while BuildScheduler::build_one(session, main_entry, true) {
@@ -909,7 +909,7 @@ impl SyncOdoo {
         // Unloading a file can invalidate the same dependents many times (once per model it defines, and once
         // for the file itself): defer the invalidations to reset each dependent only once.
         BuildScheduler::defer_invalidations(session, |session| Self::unload_path_impl(session, path));
-        SymbolTable::apply_pending_invalidations(session);
+        BuildScheduler::apply_pending_invalidations(session);
     }
 
     fn unload_path_impl(session: &mut SessionInfo, path: &Path) {
@@ -989,7 +989,7 @@ impl SyncOdoo {
                 info!("Unloading symbol {:?} at {:?}", session.st().name(source_file), session.st().path(source_file));
             }
             let buildable_symbol = BuildableSymbolKey::from(source_file);
-            SymbolTable::invalidate_dependents(session, source_file, session.st().first_step(buildable_symbol));
+            BuildScheduler::invalidate_dependents(session, source_file, session.st().first_step(buildable_symbol));
         }
         match symbol {
             //check if we should not reimport automatically
@@ -1361,7 +1361,7 @@ impl SyncOdoo {
     pub(crate) fn revalidate_language_dependents(session: &mut SessionInfo) {
         let to_revalidate = session.sync_odoo.language_dependents.drain_valid(&session.sync_odoo.symbol_table);
         for sym in to_revalidate {
-            SymbolTable::invalidate(session, sym.as_source_file_key().unwrap(), BuildSteps::VALIDATION);
+            BuildScheduler::invalidate(session, sym.as_source_file_key().unwrap(), BuildSteps::VALIDATION);
         }
     }
 
