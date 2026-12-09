@@ -81,18 +81,12 @@ pub fn read_module_header(file: &Path) -> Option<ModuleHeader> {
 }
 
 /// Only the first line is read, so a whole source may be handed over as well as a head.
-fn parse_module_header(head: &str) -> Option<ModuleHeader> {
+pub fn parse_module_header(head: &str) -> Option<ModuleHeader> {
     let captures = ODOO_MODULE_RE.captures(head)?;
     Some(ModuleHeader {
         ignore: captures.name("ignore").is_some(),
         alias: captures.name("alias").map(|alias| alias.as_str().to_string()),
     })
-}
-
-/// Whether a file has the "@odoo-module header", without "ignore".
-/// Useful for defining whether a file in `static/lib` is one of Odoo's JS modules.
-pub fn is_headed_odoo_module(contents: &str) -> bool {
-    parse_module_header(contents).is_some_and(|header| !header.ignore)
 }
 
 #[cfg(test)]
@@ -123,15 +117,8 @@ mod tests {
             parse_module_header("// @odoo-module ignore alias=@web/nope"),
             Some(ModuleHeader { ignore: true, alias: Some(S!("@web/nope")) })
         );
-    }
-
-    #[test]
-    fn is_odoo_module_reads_whole_sources() {
-        assert!(is_headed_odoo_module("/** @odoo-module */\nexport const a = 1;\n"));
-        assert!(!is_headed_odoo_module("\"use strict\";\nvar owl = (() => {\n"));
-        assert!(!is_headed_odoo_module("// @odoo-module ignore\nexport const a = 1;\n"));
-        // A header may not start on a later line: `ODOO_MODULE_RE` is anchored.
-        assert!(!is_headed_odoo_module("const a = 1;\n/** @odoo-module */\n"));
+        // `ODOO_MODULE_RE` is anchored: a header on a later line is not a header.
+        assert_eq!(alias_of("const a = 1;\n/** @odoo-module */\n"), None);
     }
 
     fn code_of(diag: OxcDiagnostic) -> String {

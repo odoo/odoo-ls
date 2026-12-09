@@ -154,6 +154,7 @@ pub const JS_PARSE_STACK_SIZE: usize = 8 * 1024 * 1024;
 /// template refs and component descriptors [`js_arch_builder::visit_file`] extracts.
 /// Vendored libs (`/static/lib/`) are cut short: one without an `@odoo-module` header is not
 /// parsed at all, one with a header stops after the parse (no diagnostics).
+/// Files with `@odoo-module ignore` are skipped.
 /// Shared by the build thread ([`FileInfo::build_js_ast`]) and the pre-parse workers
 /// ([`crate::core::pre_parser`]).
 ///
@@ -176,7 +177,12 @@ pub fn parse_js(contents: &str, path: &str, linter: Option<&oxc_linter::Linter>)
 /// thread that already has at least [`JS_PARSE_STACK_SIZE`] of stack.
 pub fn parse_js_inner(contents: &str, path: &str, linter: Option<&oxc_linter::Linter>) -> ParsedJs {
     let is_lib = path.contains("/static/lib/");
-    if is_lib && !js_utils::is_headed_odoo_module(contents) {
+    let should_skip = match js_utils::parse_module_header(contents) {
+        Some(header) => header.ignore,
+        // a lib requires the `@odoo-module` header to be included
+        None => is_lib,
+    };
+    if should_skip {
         return ParsedJs::not_an_odoo_module();
     }
     let os_path = std::path::Path::new(path);
@@ -1421,6 +1427,7 @@ export class Counter extends Component {
 }
 "#;
 
+    #[track_caller]
     fn assert_extracted(parsed: &ParsedJs, source: &str) {
         assert_eq!(parsed.imports.len(), 1);
         assert_eq!(parsed.imports[0].specifier, "./state");
@@ -1433,20 +1440,40 @@ export class Counter extends Component {
         assert_eq!(parsed.component_descriptors[0].template.as_ref().unwrap().t_name, "mod.Counter");
     }
 
-    /// Under `static/lib` the `@odoo-module` header is what makes a file a module, so a file
-    /// without one is not parsed at all
+    #[track_caller]
+    fn assert_skipped(parsed: &ParsedJs) {
+        assert!(parsed.imports.is_empty());
+        assert!(parsed.component_descriptors.is_empty());
+    }
+
+    /// Mirrors `is_odoo_module` (`odoo/tools/js_transpiler.py`).
+    /// A file is converted to odoo js module if:
+    /// - static/lib -> @odoo-module required
+    ///  - static/{src,tests} -> @odoo-module not required
+    /// - in any case: `@odoo-module ignore` skips file
     #[test]
-    fn only_static_lib_needs_a_header_to_be_parsed() {
+    fn only_odoo_modules_are_parsed() {
         let headered = format!("/** @odoo-module */\n{COMPONENT}");
+        let ignored = format!("// @odoo-module ignore\n{COMPONENT}");
+        let (src, tests, lib) = ("/mod/static/src/x.js", "/mod/static/tests/x.js", "/mod/static/lib/x.js");
 
-        let skipped = parse_js_inner(COMPONENT, "/mod/static/lib/x.js", None);
-        assert!(skipped.imports.is_empty());
-        assert!(skipped.component_descriptors.is_empty());
+        assert_extracted(&parse_js_inner(COMPONENT, src, None), COMPONENT);
+        assert_extracted(&parse_js_inner(COMPONENT, tests, None), COMPONENT);
+        assert_skipped(&parse_js_inner(COMPONENT, lib, None));
 
-        assert_extracted(&parse_js_inner(&headered, "/mod/static/lib/x.js", None), &headered);
-        // `static/src` and `static/tests` are modules unconditionally.
-        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/src/x.js", None), COMPONENT);
-        assert_extracted(&parse_js_inner(COMPONENT, "/mod/static/tests/x.js", None), COMPONENT);
+        assert_extracted(&parse_js_inner(&headered, lib, None), &headered);
+
+        assert_skipped(&parse_js_inner(&ignored, src, None));
+        assert_skipped(&parse_js_inner(&ignored, tests, None));
+        assert_skipped(&parse_js_inner(&ignored, lib, None));
+    }
+
+    #[test]
+    fn an_ignored_file_is_not_linted() {
+        let linter = crate::core::js_linter::default_linter();
+        let lint = |source: &str| parse_js_inner(source, "/mod/static/src/x.js", Some(&linter)).lint_diagnostics;
+        assert!(!lint("a && b;\n").is_empty());
+        assert!(lint("// @odoo-module ignore\na && b;\n").is_empty());
     }
 
     /// A lib file that *is* a module is still not the user's code, so it stays
