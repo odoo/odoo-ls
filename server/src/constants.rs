@@ -217,4 +217,11 @@ pub const TSSERVER_DIAGS_COVERED_BY_OXC: &[&str] = &[
     "tsserver_17009", // oxc_eslint(no-this-before-super)
 ];
 
+/// oxlintrc applied on top of oxc's default lint rules
+pub const OXLINTRC: &str = r#"{
+    "rules": {
+        "no-unused-expressions": ["warn", { "allowTernary": true }]
+    }
+}"#;
+
 pub const DISABLED_PROFILE_NAME: &str = "Disabled";
