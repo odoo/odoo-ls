@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -17,7 +18,7 @@ fn controller_file(session: &mut SessionInfo) -> (SourceFileKey, FileInfoKey) {
         .join("tests/data/addons/module_1/controllers/main.py")
         .sanitize();
 
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 

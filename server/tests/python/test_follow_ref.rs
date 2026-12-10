@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 use odoo_ls_server::core::file_mgr::FileInfoKey;
 use odoo_ls_server::core::odoo::SyncOdoo;
@@ -17,7 +18,7 @@ pub fn test_follow_ref(mut session: SessionInfo) {
     assert!(session.sync_odoo.entry_point_mgr.custom_entry_points().len() == 1);
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&path).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     test_variable_type_resolution(&mut session, file_info, file_symbol);

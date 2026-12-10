@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -13,7 +14,7 @@ pub fn test_search_eval_hook(mut session: SessionInfo) {
         .sanitize();
 
     let Some(file_symbol) =
-        SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file))
+        SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests())
     else {
         panic!("Failed to get file symbol for {}", test_file);
     };

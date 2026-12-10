@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use lsp_types::{
     CompletionItem, CompletionParams, CompletionResponse, GotoDefinitionParams,
     GotoDefinitionResponse, HoverContents, HoverParams, ReferenceContext, ReferenceParams,
@@ -14,7 +15,7 @@ pub fn hover(session: &mut SessionInfo, file: &FixtureFile, snippet: &str) -> St
         text_document_position_params: file.position_params(snippet),
         work_done_progress_params: Default::default(),
     };
-    let hover = Odoo::handle_hover(session, params)
+    let hover = Odoo::handle_hover(session, params, &KeyRemovalToken::for_tests())
         .expect("hover request failed")
         .unwrap_or_else(|| panic!("no hover at {snippet:?} in {}", file.path));
     match hover.contents {
@@ -31,7 +32,7 @@ pub fn definitions(session: &mut SessionInfo, file: &FixtureFile, snippet: &str)
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     };
-    let Some(response) = Odoo::handle_goto_definition(session, params)
+    let Some(response) = Odoo::handle_goto_definition(session, params, &KeyRemovalToken::for_tests())
         .expect("definition request failed")
     else {
         return vec![];
@@ -59,7 +60,7 @@ pub fn completions(session: &mut SessionInfo, file: &FixtureFile, snippet: &str)
         partial_result_params: Default::default(),
         context: None,
     };
-    let response = Odoo::handle_autocomplete(session, params)
+    let response = Odoo::handle_autocomplete(session, params, &KeyRemovalToken::for_tests())
         .expect("completion request failed")
         .unwrap_or_else(|| panic!("no completion at {snippet:?} in {}", file.path));
     match response {
@@ -89,7 +90,7 @@ pub fn references(session: &mut SessionInfo, file: &FixtureFile, snippet: &str) 
         partial_result_params: Default::default(),
         context: ReferenceContext { include_declaration: true },
     };
-    let locations = Odoo::handle_references(session, params)
+    let locations = Odoo::handle_references(session, params, &KeyRemovalToken::for_tests())
         .expect("references request failed")
         .unwrap_or_else(|| panic!("no references at {snippet:?} in {}", file.path));
     let found: Vec<(String, u32, u32)> = locations.into_iter()

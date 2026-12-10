@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use lsp_types::{CompletionContext, CompletionResponse, CompletionTriggerKind};
 use odoo_ls_server::core::file_mgr::{FileInfoKey, FileMgr};
 use odoo_ls_server::core::odoo::{Odoo, SyncOdoo};
@@ -17,8 +18,8 @@ fn open_untitled(session: &mut SessionInfo, uri: &str, text: &str) -> (SourceFil
             text: text.to_string(),
         }
     };
-    Odoo::handle_did_open(session, did_open_params);
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, std::path::Path::new(uri))
+    Odoo::handle_did_open(session, did_open_params, &KeyRemovalToken::for_tests());
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, std::path::Path::new(uri), &KeyRemovalToken::for_tests())
         .expect("Untitled file symbol");
     let file_info = session.file_mgr().get_file_info(uri).unwrap();
     (file_symbol, file_info)

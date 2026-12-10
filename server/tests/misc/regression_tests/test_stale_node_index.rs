@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::PathBuf;
 
@@ -42,8 +43,8 @@ pub fn test_stale_node_index_on_method_does_not_panic(mut session: SessionInfo) 
     let init_path = PathBuf::from(&module_dir).join("__init__.py").sanitize();
     let file_path = PathBuf::from(&module_dir).join("stale_file.py").sanitize();
 
-    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &module_dir, &init_path);
-    BuildScheduler::process_rebuilds(&mut session, false);
+    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &module_dir, &init_path, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
 
     let file = session
         .sync_odoo
@@ -88,7 +89,7 @@ pub fn test_stale_node_index_on_method_does_not_panic(mut session: SessionInfo) 
     // Invalidation through a changed dependency: evaluations cleared and ARCH_EVAL back to
     // PENDING, while ARCH stays DONE. That is the state that makes the next call take the
     // function branch of eval_arch.
-    BuildScheduler::invalidate_sub_functions(&mut session, file);
+    BuildScheduler::invalidate_sub_functions(&mut session, file, &KeyRemovalToken::for_tests());
 
     // Without the guard, this panics with "Expected function definition".
     SyncOdoo::ensure_func_evaluations(&mut session, method);

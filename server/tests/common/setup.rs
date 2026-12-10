@@ -1,4 +1,5 @@
 use odoo_ls_server::core::build_scheduler::BuildScheduler;
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::{env, fs};
 use std::path::Path;
 use lsp_types::TextDocumentContentChangeEvent;
@@ -48,7 +49,7 @@ pub fn create_init_session<'a>(odoo: &'a mut SyncOdoo, config: ConfigEntry) -> S
     let (s, r) = crossbeam_channel::unbounded();
     let mut session = SessionInfo::new_from_custom_channel(s.clone(), r.clone(), None, odoo);
     session.sync_odoo.test_mode = true;
-    SyncOdoo::init(&mut session, config);
+    SyncOdoo::init(&mut session, config, &KeyRemovalToken::for_tests());
     session
 }
 
@@ -61,7 +62,7 @@ pub fn create_init_session_with_tsserver<'a>(odoo: &'a mut SyncOdoo, config: Con
     let (sender_to_main, receiver_from_threads) = crossbeam_channel::unbounded();
     let mut session = SessionInfo::new_from_custom_channel(s.clone(), r.clone(), Some(sender_to_main), odoo);
     session.sync_odoo.test_mode = true;
-    SyncOdoo::init(&mut session, config);
+    SyncOdoo::init(&mut session, config, &KeyRemovalToken::for_tests());
     (session, receiver_from_threads)
 }
 
@@ -73,7 +74,8 @@ pub fn prepare_custom_entry_point(session: &mut SessionInfo, path: &str){
         range_length: None,
         text}];
     let content = Some(event.as_slice());
-    EntryPointMgr::create_new_custom_entry_for_path(session, &ep_path, &ep_path);
+    let key_removal_token = KeyRemovalToken::for_tests();
+    EntryPointMgr::create_new_custom_entry_for_path(session, &ep_path, &ep_path, &key_removal_token);
     let (_file_updated, _file_info) = FileMgr::update_file_info(session, path, content, Some(1), false);
-    BuildScheduler::process_rebuilds(session, false);
+    BuildScheduler::process_rebuilds(session, false, &key_removal_token);
 }

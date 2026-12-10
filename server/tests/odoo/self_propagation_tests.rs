@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::path::Path;
 
 use odoo_ls_server::{core::{odoo::SyncOdoo, symbols::{symbol_keys::SymbolKey, storage::SymbolTable}}, threads::SessionInfo, utils::PathSanitizer};
@@ -9,7 +10,8 @@ pub fn test_self_propagation(mut session: SessionInfo) {
     let test_file = test_addons_path.join("self_propagation_module").join("models").join("all_models.py").sanitize();
     let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&test_file)
+        Path::new(&test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };

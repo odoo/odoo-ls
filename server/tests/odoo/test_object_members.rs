@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 use odoo_ls_server::core::odoo::SyncOdoo;
 use odoo_ls_server::threads::SessionInfo;
@@ -16,7 +17,7 @@ pub fn test_object_members_on_model(mut session: SessionInfo) {
         .sanitize();
     assert!(Path::new(&test_file).exists(), "Test file does not exist: {test_file}");
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // `        InstanceAttrProbe.__class__` → on the class

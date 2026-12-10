@@ -3,7 +3,7 @@ use lsp_types::CompletionResponse;
 use odoo_ls_server::core::file_mgr::FileMgr;
 use odoo_ls_server::core::odoo::{Odoo, SyncOdoo};
 use odoo_ls_server::features::completion::CompletionFeature;
-use odoo_ls_server::threads::SessionInfo;
+use odoo_ls_server::threads::{KeyRemovalToken, SessionInfo};
 use odoo_ls_server::utils::{PathSanitizer, ToFilePath};
 use std::path::Path;
 
@@ -37,9 +37,9 @@ pub fn test_inherits_of_mixin(mut session: SessionInfo) {
             version: 2,
             text: content.clone(),
         },
-    });
+    }, &KeyRemovalToken::for_tests());
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // position on the attribute of `self.<attribute>`, first occurrence in the method `method`
@@ -112,7 +112,7 @@ pub fn test_inherits_of_mixin_xml(mut session: SessionInfo) {
     let py_content = std::fs::read_to_string(&py_file).unwrap();
     let xml_content = std::fs::read_to_string(&xml_file).unwrap();
     let file_info = session.file_mgr().get_file_info(&xml_file).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&xml_file))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&xml_file), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // lines of the definitions in the python file, for the `name` attribute value `needle`, first occurrence after `after`

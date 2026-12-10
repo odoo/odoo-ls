@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 
 use odoo_ls_server::core::odoo::SyncOdoo;
@@ -51,8 +52,8 @@ pub fn test_env_subscript_after_getitem_invalidation(mut session: SessionInfo) {
     SyncOdoo::ensure_func_evaluations(&mut session, make_partner);
     assert_eq!(returned_models(&mut session, make_partner), vec!["res.partner"], "make_partner should return res.partner after the initial build");
 
-    BuildScheduler::invalidate_sub_functions(&mut session, env_file);
-    BuildScheduler::invalidate_sub_functions(&mut session, probe_file);
+    BuildScheduler::invalidate_sub_functions(&mut session, env_file, &KeyRemovalToken::for_tests());
+    BuildScheduler::invalidate_sub_functions(&mut session, probe_file, &KeyRemovalToken::for_tests());
     assert!(session.st()[get_item].evaluations.is_empty(), "invalidating the Environment file should clear __getitem__");
 
     SyncOdoo::ensure_func_evaluations(&mut session, make_partner);
