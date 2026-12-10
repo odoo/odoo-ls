@@ -8,7 +8,7 @@ use tracing::{debug, trace, warn};
 
 use crate::core::diagnostics::{Diag, DiagnosticCode, create_diag};
 use crate::core::entry_point::{EntryPointKey, EntryPointType};
-use crate::core::symbols::symbol_table_impl::MemberCache;
+use crate::core::symbols::symbol_table_impl::{MemberCache, MemberFlag};
 use crate::core::symbols::{ModuleSymbol, SymbolMgr};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::symbol_keys::{BuildableSymbolKey, ClassKey, FunctionKey, ModuleKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey, VariableKey};
@@ -881,7 +881,7 @@ impl PythonArchEval {
                                 let symbol_eval = SymbolTable::follow_ref(&eval_symbol, session, None, false, false, None, None);
                                 if symbol_eval.len() == 1 && let Some(symbol_type) = symbol_eval[0].upgrade_weak(session.st())
                                     && matches!(symbol_type, SymbolKey::Class(_)) {
-                                        let (iters, _) = SymbolTable::get_member_symbol(session, symbol_type, "__iter__", None, true, false, false, false, false);
+                                        let (iters, _) = SymbolTable::get_member_symbol(session, symbol_type, "__iter__", None, MemberFlag::PreventComodel);
                                         if let Some(&SymbolKey::Function(iter)) = iters.first() && iters.len() == 1 {
                                             SyncOdoo::ensure_func_evaluations(session, iter);
                                             let evals = &session.st()[iter].evaluations;

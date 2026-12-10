@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_table_impl::MemberFlag;
 use crate::{
     core::symbols::{
         SymbolTable, VariableSymbol,
@@ -135,11 +136,7 @@ impl DeepFieldEvalWalker {
                     base_object,
                     name,
                     self.from_module,
-                    false,
-                    true,
-                    false,
-                    true,
-                    false,
+                    MemberFlag::OnlyFields | MemberFlag::All,
                 );
                 symbols
             }

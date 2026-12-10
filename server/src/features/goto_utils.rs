@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_table_impl::MemberFlag;
 use std::path::Path;
 
 use lsp_types::{LocationLink, Range};
@@ -125,7 +126,7 @@ impl GotoUtils {
 
     /// Adds `_compute_display_name` definition(s) found on `class_sym` to `sources`.
     fn add_display_name_compute_methods_for_symbol(session: &mut SessionInfo, sources: &mut Vec<GotoSource>, class_sym: SymbolKey, from_module: Option<ModuleKey>) {
-        let (symbols, _) = SymbolTable::get_member_symbol(session, class_sym, "_compute_display_name", from_module, false, false, true, true, false);
+        let (symbols, _) = SymbolTable::get_member_symbol(session, class_sym, "_compute_display_name", from_module, MemberFlag::OnlyMethods | MemberFlag::All);
         for symbol in symbols {
             sources.push(GotoSource {
                 source: GotoSourceType::SymbolKey(symbol),

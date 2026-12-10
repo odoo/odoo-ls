@@ -1,4 +1,3 @@
-use itertools::Itertools;
 use slotmap::SlotMap;
 use slotmap::new_key_type;
 use crate::constants::BuildSteps;
@@ -194,6 +193,10 @@ impl ModelClassInfo {
         }
     }
 
+    /** 
+     * Checks if the model class is visible from the given module.
+     * Returns true if the class is visible, false otherwise.
+     */
     fn is_visible_from(&self, symbol_table: &SymbolTable, from_module: Option<ModuleKey>) -> bool {
         match (from_module, &self.module) {
             (None, _) => true,
@@ -295,17 +298,15 @@ impl Model {
         )
     }
 
-    fn get_python_symbols(&self, symbol_table: &SymbolTable) -> std::vec::IntoIter<ClassKey> {
-        self.classes.iter_valid(symbol_table).map(|(class_key, _)| class_key).collect::<Vec<_>>().into_iter()
+    fn get_python_symbols(&self, symbol_table: &SymbolTable) -> impl Iterator<Item = ClassKey> {
+        self.classes.iter_valid_keys(symbol_table)
     }
 
     /// Returns all model symbols, python classes first, then XML records
-    fn get_all_symbols(&self, symbol_table: &SymbolTable) -> std::vec::IntoIter<ModelSymbolKey> {
-        self.classes.iter_valid(symbol_table)
-            .map(|(class_key, _)| ModelSymbolKey::from(class_key))
+    fn get_all_symbols(&self, symbol_table: &SymbolTable) -> impl Iterator<Item = ModelSymbolKey> {
+        self.classes.iter_valid_keys(symbol_table)
+            .map(ModelSymbolKey::from)
             .chain(self.xml_symbols.iter_valid(symbol_table).map(ModelSymbolKey::from))
-            .collect::<Vec<_>>()
-            .into_iter()
     }
 
     fn filter_by_module<T: Into<SymbolKey> + Copy>(
@@ -342,8 +343,7 @@ impl Model {
         let main_symbols = self.classes.iter_valid(st)
             .filter(|(_, model_class)| model_class.is_main)
             .map(|(class_key, _)| ModelSymbolKey::from(class_key))
-            .chain(self.xml_symbols.iter_valid(st).map(ModelSymbolKey::from))
-            .sorted(); // Sort to get Classes first
+            .chain(self.xml_symbols.iter_valid(st).map(ModelSymbolKey::from)); // Classes first, then XML records
         Self::filter_by_module(main_symbols, st, from_module)
     }
 

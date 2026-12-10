@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_table_impl::MemberFlag;
 use crate::core::entry_point::EntryPointKey;
 use crate::core::diagnostics::Diag;
 use crate::core::diagnostics::create_diag;
@@ -1397,7 +1398,7 @@ impl PythonArchEvalHooks {
         for arg in arguments.args.iter() {
             let Expr::StringLiteral(expr) = arg else {return diagnostics};
             let field_name = expr.value.to_str();
-            let (syms, _) = SymbolTable::get_member_symbol(session, class_sym, field_name, from_module, false, true, false, true, false);
+            let (syms, _) = SymbolTable::get_member_symbol(session, class_sym, field_name, from_module, MemberFlag::OnlyFields | MemberFlag::All);
             if syms.is_empty() {
                 diagnostics.extend(create_diag(session, DiagnosticCode::OLS03014, &[field_name, &model_name], expr.range()));
             }
