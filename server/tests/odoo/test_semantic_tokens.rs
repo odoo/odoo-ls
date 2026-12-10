@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::fs;
 use std::path::Path;
 
@@ -272,7 +273,7 @@ impl TokenFile {
             work_done_progress_params: WorkDoneProgressParams::default(),
             partial_result_params: PartialResultParams::default(),
         };
-        let tokens = match Odoo::handle_semantic_tokens(session, params) {
+        let tokens = match Odoo::handle_semantic_tokens(session, params, &KeyRemovalToken::for_tests()) {
             Ok(Some(SemanticTokensResult::Tokens(tokens))) => tokens,
             other => panic!("expected semantic tokens for {path}, got {other:?}"),
         };

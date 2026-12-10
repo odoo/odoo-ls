@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use assert_fs::TempDir;
 use assert_fs::prelude::*;
 use lsp_types::{DiagnosticSeverity, NumberOrString, Position};
@@ -29,7 +30,7 @@ fn test_tsserver_diagnostic_position_encoding() {
             version: 1,
             text: content.to_string(),
         },
-    });
+    }, &KeyRemovalToken::for_tests());
 
     // `bad` is at UTF-16 columns 16..19, UTF-8 columns 18..21
     Odoo::handle_tsserver_new_diagnostics(&mut session, TsServerDiagnostics {

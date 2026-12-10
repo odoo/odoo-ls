@@ -12,7 +12,7 @@
 use crate::core::symbols::symbol_table_impl::MemberCache;
 use crate::{
     constants::{OYarn, PackageType, SymType}, core::{
-        entry_point::{EntryPointToken, EntryPointKey, EntryPointMgr}, odoo::SyncOdoo, symbols::{
+        entry_point::{EntryPointKey, EntryPointMgr, EntryPointToken}, odoo::SyncOdoo, symbols::{
             ClassSymbol, CompiledSymbol, CsvFileSymbol, Dependencies, DiskDirSymbol, FileSymbol, FunctionSymbol, JsFileSymbol, ModuleSymbol, NamespaceSymbol, PythonPackageSymbol, RootSymbol, SymbolTable, VariableSymbol, XmlFileSymbol, storage::{
                 FileContentParent, FileSystemSymbolParent, JsFileParent, XmlDataParent, XmlFieldParent, xml::{
                     xml_asset_symbol::XmlAssetSymbol, xml_delete_symbol::XmlDeleteSymbol,
@@ -23,7 +23,7 @@ use crate::{
                 ClassKey, CompiledKey, CsvFileKey, DiskDirKey, FileKey, FileSystemSymbolKey, FunctionKey, JsFileKey, ModuleKey, NamespaceKey, PythonPackageKey, RootKey, SourceFileKey, SymbolKey, VariableKey, XmlAssetKey, XmlDeleteKey, XmlFieldKey, XmlFileKey, XmlMenuItemKey, XmlRecordKey, XmlTemplateKey,
             },
         },
-    }, oyarn, threads::SessionInfo,
+    }, oyarn, threads::{KeyRemovalToken, SessionInfo},
 };
 use ruff_text_size::{TextRange, TextSize};
 use std::{ops::Range, path::Path};
@@ -232,9 +232,9 @@ impl SymbolTable {
     }
 
     /// Remove the ext symbols injected by `owner`
-    pub(in crate::core) fn remove_ext_symbols(&mut self, owner: SymbolKey) {
+    pub(in crate::core) fn remove_ext_symbols(&mut self, owner: SymbolKey, key_removal_token: &KeyRemovalToken) {
         for variable in self.ext_symbols.remove_owned(owner) {
-            self.remove(variable.into());
+            self.remove(variable.into(), key_removal_token);
         }
     }
 
@@ -337,7 +337,7 @@ impl SymbolTable {
 
     /// Remove `symbol` and its descendants, and clean up.
     /// WARNING: After this call, `symbol` and its descendants are no longer valid keys.
-    pub fn unload(session: &mut SessionInfo, symbol: FileSystemSymbolKey) {
+    pub fn unload(session: &mut SessionInfo, symbol: FileSystemSymbolKey, key_removal_token: &KeyRemovalToken) {
         MemberCache::clear(session);
         fn unload_recursively(session: &mut SessionInfo, symbol: SymbolKey) {
             for child in session.st().children(symbol) {
@@ -347,27 +347,27 @@ impl SymbolTable {
         }
         unload_recursively(session, symbol.into());
         session.st_mut().unlink_from_parent(symbol);
-        session.st_mut().remove(symbol.into());
+        session.st_mut().remove(symbol.into(), key_removal_token);
     }
 
     /// Drops `root` and its whole subtree if it's still present. Only callable from
     /// `EntryPointMgr::remove_entry` (gated by `EntryPointToken`), for entry points that own their root (i.e. not
     /// `EntryPointType::ADDON`, which shares the main entry's root).
-    pub(crate) fn drop_root_if_present(&mut self, root: RootKey, _: EntryPointToken) {
+    pub(crate) fn drop_root_if_present(&mut self, root: RootKey, key_removal_token: &KeyRemovalToken, _: EntryPointToken) {
         if self.roots.contains_key(root) {
-            self.remove(root.into());
+            self.remove(root.into(), key_removal_token);
         }
     }
 
     // ===== Symbol removal helpers ======
 
     /// Remove symbol and descendants from the symbol table.
-    fn remove(&mut self, key: SymbolKey) {
+    fn remove(&mut self, key: SymbolKey, _key_removal_token: &KeyRemovalToken) {
         for child in self.children(key) {
-            self.remove(child);
+            self.remove(child, _key_removal_token);
         }
         for ext_var in self.remove_all_ext_symbols(key) {
-            self.remove(ext_var.into());
+            self.remove(ext_var.into(), _key_removal_token);
         }
         match key {
             SymbolKey::Root(k) => { self.roots.remove(k); }
@@ -580,7 +580,7 @@ mod tests {
 
         // what `unload` does, minus `SyncOdoo::on_unload`
         f.st.unlink_from_parent(file.into());
-        f.st.remove(file.into());
+        f.st.remove(file.into(), &KeyRemovalToken::for_tests());
 
         assert!(!f.holds(f.module.into(), file));
         for key in [SymbolKey::from(file), class.into(), method.into(), local.into()] {
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(f.st.parent(field), Some(SymbolKey::from(record)));
 
         f.st.unlink_from_parent(xml_file.into());
-        f.st.remove(xml_file.into());
+        f.st.remove(xml_file.into(), &KeyRemovalToken::for_tests());
 
         assert!(!f.holds(f.module.into(), xml_file));
         for key in [SymbolKey::from(record), menuitem.into(), field.into()] {
@@ -645,7 +645,7 @@ mod tests {
         f.st.assert_no_orphans();
 
         f.st.unlink_from_parent(f.module.into());
-        f.st.remove(f.module.into());
+        f.st.remove(f.module.into(), &KeyRemovalToken::for_tests());
 
         assert!(!f.st.is_key_valid(f.module), "the module survived its own removal");
         assert!(!f.st.is_key_valid(injected), "the ext symbol outlived its owner");
@@ -666,7 +666,7 @@ mod tests {
         let from_other = f.st.add_new_ext_symbol(class.into(), "from_other", range_at(20), other_file.into());
         assert_eq!(f.st.get_ext_symbol(class.into(), "from_file"), vec![from_file]);
 
-        f.st.remove_ext_symbols(file.into());
+        f.st.remove_ext_symbols(file.into(), &KeyRemovalToken::for_tests());
 
         assert!(!f.st.is_key_valid(from_file), "the eval ext symbol survived the re-evaluation");
         assert!(f.st.get_ext_symbol(class.into(), "from_file").is_empty());

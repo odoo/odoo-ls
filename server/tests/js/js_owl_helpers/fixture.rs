@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::path::PathBuf;
 
 use lsp_types::{
@@ -96,7 +97,7 @@ impl FixtureFile {
                 version: 1,
                 text: fixture.content.clone(),
             },
-        });
+        }, &KeyRemovalToken::for_tests());
         fixture
     }
 

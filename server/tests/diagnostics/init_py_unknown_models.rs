@@ -4,7 +4,7 @@
 use std::{env, fs};
 
 use lsp_types::{Diagnostic, DidChangeTextDocumentParams, NumberOrString, TextDocumentContentChangeEvent, VersionedTextDocumentIdentifier};
-use odoo_ls_server::{core::{file_mgr::FileMgr, odoo::Odoo}, threads::SessionInfo, utils::PathSanitizer};
+use odoo_ls_server::{core::{file_mgr::FileMgr, odoo::Odoo}, threads::{KeyRemovalToken, SessionInfo}, utils::PathSanitizer};
 
 use crate::common::*;
 
@@ -49,7 +49,7 @@ pub fn test_init_py_revalidated_when_model_defined(mut session: SessionInfo) {
     Odoo::handle_did_change(&mut session, DidChangeTextDocumentParams {
         text_document: VersionedTextDocumentIdentifier { uri: FileMgr::pathname2uri(&model_path), version: 2 },
         content_changes: vec![TextDocumentContentChangeEvent { range: None, range_length: None, text: source }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     let after = get_diagnostics_for_paths(&mut session, &paths);
     for path in &paths {

@@ -4,6 +4,7 @@ use crate::constants::MissingDataSource;
 use crate::core::build_scheduler::BuildScheduler;
 use crate::core::symbols::storage::FileSystemSymbolParent;
 use crate::core::symbols::symbol_table_impl::CreateError;
+use crate::threads::KeyRemovalToken;
 use crate::utils::HashMap;
 
 use slotmap::{Key, SlotMap};
@@ -332,11 +333,11 @@ impl EntryPointMgr {
 
     /// Create a new custom entry point for a given tree path and file path.
     /// tree_path can possibly be the path stripped from __manifest__/__init__.py
-    pub fn create_new_custom_entry_for_path(session: &mut SessionInfo, tree_path: &str, file_path: &str) -> bool {
+    pub fn create_new_custom_entry_for_path(session: &mut SessionInfo, tree_path: &str, file_path: &str, key_removal_token: &KeyRemovalToken) -> bool {
         let (entry_key, new_sym) = EntryPointMgr::add_entry_to_customs(session, tree_path);
         let Some(new_sym) = new_sym else {
             // Nothing on disk: don't leave an empty entry behind
-            session.sync_odoo.entry_point_mgr.drop_entry(&mut session.sync_odoo.symbol_table, entry_key);
+            session.sync_odoo.entry_point_mgr.drop_entry(&mut session.sync_odoo.symbol_table, entry_key, key_removal_token);
             return false;
         };
         session.st_mut().set_is_external(new_sym, false);
@@ -350,7 +351,7 @@ impl EntryPointMgr {
             SymbolKey::Namespace(n) => {
                 if file_path.ends_with("__manifest__.py") {
                     warn!("new custom entry point for manifest without related init.py is not supported outside of main entry point. skipping...");
-                    session.sync_odoo.entry_point_mgr.drop_entry(&mut session.sync_odoo.symbol_table, entry_key);
+                    session.sync_odoo.entry_point_mgr.drop_entry(&mut session.sync_odoo.symbol_table, entry_key, key_removal_token);
                 } else {
                     // There was an __init__.py, that was renamed or deleted.
                     // Another notification will come for the deletion of the file, so we just warn here.
@@ -422,29 +423,29 @@ impl EntryPointMgr {
         )
     }
 
-    pub fn reset_entry_points(&mut self, symbol_table: &mut SymbolTable, with_custom_entries: bool) {
+    pub fn reset_entry_points(&mut self, symbol_table: &mut SymbolTable, with_custom_entries: bool, key_removal_token: &KeyRemovalToken) {
         let builtins = std::mem::take(&mut self.builtins_entry_points);
         for ep in builtins {
-            self.drop_entry(symbol_table, ep);
+            self.drop_entry(symbol_table, ep, key_removal_token);
         }
         let public = std::mem::take(&mut self.public_entry_points);
         for ep in public {
-            self.drop_entry(symbol_table, ep);
+            self.drop_entry(symbol_table, ep, key_removal_token);
         }
         if let Some(main_ep) = self.main_entry_point {
-            self.drop_entry(symbol_table, main_ep);
+            self.drop_entry(symbol_table, main_ep, key_removal_token);
         }
         // addons entries share the same root as the main entry — they never own a
         // root themselves, but each still holds its own `EntryPointKey` slot, so it
         // must go through `drop_entry` too, not just be cleared from the Vec.
         let addons = std::mem::take(&mut self.addons_entry_points);
         for ep in addons {
-            self.drop_entry(symbol_table, ep);
+            self.drop_entry(symbol_table, ep, key_removal_token);
         }
         if with_custom_entries {
             let custom = std::mem::take(&mut self.custom_entry_points);
             for ep in custom {
-                self.drop_entry(symbol_table, ep);
+                self.drop_entry(symbol_table, ep, key_removal_token);
             }
         }
     }
@@ -453,7 +454,7 @@ impl EntryPointMgr {
     /// subdirectory otherwise). Dropping the main entry also drops all addons, which share its root.
     ///
     /// All the concerned EntryPointKeys become invalid after this operation.
-    pub fn remove_entries_with_path(&mut self, symbol_table: &mut SymbolTable, path: &str) {
+    pub fn remove_entries_with_path(&mut self, symbol_table: &mut SymbolTable, path: &str, key_removal_token: &KeyRemovalToken) {
         let mut to_drop: Vec<EntryPointKey> = self.iter_all().filter(|&e| {
             let ep = &self[e];
             if ep.typ == EntryPointType::UNTITLED {
@@ -468,14 +469,14 @@ impl EntryPointMgr {
         }
         for key in to_drop {
             info!("Dropping {:?} entry point {}", self[key].typ, self[key].path);
-            self.drop_entry(symbol_table, key);
+            self.drop_entry(symbol_table, key, key_removal_token);
         }
     }
 
     /// Drops an entry point (root/subtree cascade included, unless it's an addon).
     /// Should be called instead of removing an `EntryPointKey` from a `Vec`/`Option` bare
     /// — the only place an `EntryPoint` is destroyed.
-    fn drop_entry(&mut self, symbol_table: &mut SymbolTable, key: EntryPointKey) {
+    fn drop_entry(&mut self, symbol_table: &mut SymbolTable, key: EntryPointKey, key_removal_token: &KeyRemovalToken) {
         let ep = self.entry_points.remove(key).expect("valid entry key");
         match ep.typ {
             EntryPointType::MAIN => self.main_entry_point = None,
@@ -486,7 +487,7 @@ impl EntryPointMgr {
             EntryPointType::UNTITLED => self.untitled_entry_points.retain(|&k| k != key),
         }
         if ep.typ != EntryPointType::ADDON {
-            symbol_table.drop_root_if_present(ep.root, EntryPointToken(()));
+            symbol_table.drop_root_if_present(ep.root, key_removal_token, EntryPointToken(()));
         }
     }
 

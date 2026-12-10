@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 
 use odoo_ls_server::core::file_mgr::FileInfoKey;
@@ -23,7 +24,7 @@ where
 
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&path).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&path))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     let my_class = session.sync_odoo.get_symbol(path.as_str(), (&[], &["MyClass"]), u32::MAX);

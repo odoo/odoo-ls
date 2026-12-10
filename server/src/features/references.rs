@@ -15,6 +15,7 @@ use crate::features::js_references;
 use crate::features::node_index_ast::IndexedModule;
 use crate::features::references_csv::CsvAstReferenceVisitor;
 use crate::features::references_xml::XmlAstReferenceVisitor;
+use crate::threads::KeyRemovalToken;
 use crate::{
     constants::SymType,
     core::file_mgr::FileMgr,
@@ -57,20 +58,20 @@ impl ReferenceFeature {
     * Get all References to a symbol at the provided line and char
      */
     /// TODO: Odoo specific (XML field refs, string-based model refs)
-    pub fn get_references(session: &mut SessionInfo, file_symbol: SourceFileKey, file_info: FileInfoKey, line: u32, character: u32) -> Option<Vec<Location>> {
+    pub fn get_references(session: &mut SessionInfo, file_symbol: SourceFileKey, file_info: FileInfoKey, line: u32, character: u32, key_removal_token: &KeyRemovalToken) -> Option<Vec<Location>> {
         // symbols do not change during the search (except through builds, that suspend the cache)
         let member_cache = MemberCache::start(session);
-        let result = ReferenceFeature::get_references_impl(session, file_symbol, file_info, line, character);
+        let result = ReferenceFeature::get_references_impl(session, file_symbol, file_info, line, character, key_removal_token);
         MemberCache::end(session, member_cache);
         result
     }
 
-    fn get_references_impl(session: &mut SessionInfo, file_symbol: SourceFileKey, file_info: FileInfoKey, line: u32, character: u32) -> Option<Vec<Location>> {
+    fn get_references_impl(session: &mut SessionInfo, file_symbol: SourceFileKey, file_info: FileInfoKey, line: u32, character: u32, key_removal_token: &KeyRemovalToken) -> Option<Vec<Location>> {
         if matches!(session.file_mgr()[file_info].file_info_ast.ast, Ast::JsAst(_)) {
             return ReferenceFeature::get_reference_js(session, file_info, line, character);
         }
         //We want to search for references of the definition, and not the current symbol. Let's use definition feature for that
-        BuildScheduler::process_rebuilds(session, false);
+        BuildScheduler::process_rebuilds(session, false, key_removal_token);
         let ast_kind = session.file_mgr()[file_info].file_info_ast.ast.kind();
         let def_sources = match ast_kind {
             AstKind::Pending => return None,

@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::{collections::HashMap, path::{Path, PathBuf}};
 
 use lsp_types::{CompletionContext, CompletionResponse, Diagnostic, TextDocumentContentChangeEvent, VersionedTextDocumentIdentifier};
@@ -66,7 +67,7 @@ fn simulate_file_change(session: &mut SessionInfo, path: &str, content: &str, ve
             text: content.to_string(),
         }],
     };
-    Odoo::handle_did_change(session, params);
+    Odoo::handle_did_change(session, params, &KeyRemovalToken::for_tests());
 }
 
 fn py_test_source(model_expr: &str, domain_expr: &str) -> String {
@@ -111,6 +112,7 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     let Some(x_test_model_csv_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         x_test_model_csv_path,
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get symbol for {}", x_test_model_csv);
     };
@@ -157,6 +159,7 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     let Some(x_test_model_m2o_csv_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         x_test_model_m2o_csv_path,
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get symbol for {}", x_test_model_m2o_csv);
     };
@@ -208,6 +211,7 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     let Some(py_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         py_file_path,
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get symbol for {}", py_file_str);
     };
@@ -281,6 +285,7 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     let Some(py_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         py_file_path,
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get symbol for {} after didChange", py_file_str);
     };
@@ -309,6 +314,7 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     let Some(py_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         py_file_path,
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get symbol for {} after didChange", py_file_str);
     };
@@ -337,6 +343,7 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     let Some(py_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         py_file_path,
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get symbol for {} after didChange", py_file_str);
     };
@@ -368,6 +375,7 @@ pub fn test_xml_fields_def_hover_completion(mut session: SessionInfo) {
     let Some(py_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         py_file_path,
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get symbol for {} after didChange", py_file_str);
     };

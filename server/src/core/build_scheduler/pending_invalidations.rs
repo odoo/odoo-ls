@@ -33,17 +33,13 @@ impl StepRequests {
     }
 }
 
-/// Invalidations requested by `BuildScheduler::invalidate` while something is being built. They are applied by
-/// `BuildScheduler::apply_pending_invalidations` at the end of the build phase (see `BuildScheduler::build_one`).
+/// Invalidations requested by `BuildScheduler::invalidate`. They are applied by
+/// `BuildScheduler::apply_pending_invalidations` (see `BuildScheduler::invalidate`).
 ///
-/// Only the `BuildScheduler` can request and apply them: the rest of the crate can only defer them, or hold the
-/// invalidations of sub functions (see `BuildScheduler::defer_invalidations` and
-/// `BuildScheduler::hold_sub_functions_invalidations`).
+/// Only the `BuildScheduler` can request and apply them: the rest of the crate can only hold the invalidations of
+/// sub functions (see `BuildScheduler::hold_sub_functions_invalidations`).
 #[derive(Debug, Default, Clone)]
 pub(super) struct PendingInvalidations {
-    /// Number of builds (or other operations, see `BuildScheduler::defer_invalidations`) in progress, that defer
-    /// the invalidations
-    deferrals: u32,
     /// Symbols to reset, from the lowest step requested
     resets: StepRequests,
     /// Symbols whose dependents have to be invalidated, from the lowest step requested. They are read once the
@@ -56,24 +52,9 @@ pub(super) struct PendingInvalidations {
 }
 
 impl PendingInvalidations {
-    /// Start deferring the invalidations, until the matching call to `end_deferral`
-    pub(super) fn begin_deferral(&mut self) {
-        self.deferrals += 1;
-    }
-
-    /// End a deferral started by `begin_deferral`
-    pub(super) fn end_deferral(&mut self) {
-        self.deferrals -= 1;
-    }
-
     /// Hold (or release) the invalidations of sub functions
     pub(super) fn set_hold_sub_functions(&mut self, hold: bool) {
         self.hold_sub_functions = hold;
-    }
-
-    /// Whether the invalidations have to be requested, rather than applied right away
-    pub(super) fn are_deferred(&self) -> bool {
-        self.deferrals > 0
     }
 
     /// Request to reset `symbol` to `step`, or keep the lowest step if it is already requested

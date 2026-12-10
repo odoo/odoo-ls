@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 
 use odoo_ls_server::core::odoo::SyncOdoo;
@@ -19,7 +20,7 @@ pub fn test_cached_and_lazy_property_are_properties(mut session: SessionInfo) {
 
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&path).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     let cases = [

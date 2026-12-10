@@ -1,7 +1,7 @@
 use odoo_ls_server::{
     core::{
         evaluation::Evaluation, file_mgr::FileInfoKey, symbols::{storage::SymbolTable, symbol_keys::{SourceFileKey, SymbolKey}},
-    }, features::ast_utils::AstUtils, odoo_version::OdooVersion, threads::SessionInfo
+    }, features::ast_utils::AstUtils, odoo_version::OdooVersion, threads::{KeyRemovalToken, SessionInfo}
 };
 use odoo_ls_server::constants::BuildSteps;
 use odoo_ls_server::core::build_scheduler::BuildScheduler;
@@ -108,5 +108,5 @@ pub fn get_resolved_symbols_at_position(
 /// Validate `file_sym` again, e.g. after changing the Odoo version of the session.
 pub fn revalidate(session: &mut SessionInfo, file_sym: SourceFileKey) {
     BuildScheduler::invalidate(session, file_sym, BuildSteps::VALIDATION);
-    BuildScheduler::process_rebuilds(session, false);
+    BuildScheduler::process_rebuilds(session, false, &KeyRemovalToken::for_tests());
 }

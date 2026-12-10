@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use odoo_ls_server::utils::HashMap;
 use std::path::Path;
 
@@ -54,7 +55,7 @@ fn simulate_file_change(
             text: content.to_string(),
         }],
     };
-    Odoo::handle_did_change(session, params);
+    Odoo::handle_did_change(session, params, &KeyRemovalToken::for_tests());
 }
 
 /// This test verifies:
@@ -283,7 +284,7 @@ pub fn test_config_additional_languages_updates_diagnostics(mut session: Session
     // Add nl_WV and nl to additional_languages via config update
     let mut new_config = session.sync_odoo.config.clone();
     new_config.set_string_list(ConfigKey::AdditionalLanguages, ["nl_WV".to_string(), "nl".to_string()]);
-    Odoo::handle_config_update(&mut session, new_config, ConfigView::new());
+    Odoo::handle_config_update(&mut session, new_config, ConfigView::new(), &KeyRemovalToken::for_tests());
 
     // OLS05068 should be gone now
     // We need to force republish diagnostics to avoid a false negative, as the
@@ -299,7 +300,7 @@ pub fn test_config_additional_languages_updates_diagnostics(mut session: Session
     // Restore original config (without nl_WV) and verify diagnostic reappears
     let mut restored_config = session.sync_odoo.config.clone();
     restored_config.set_string_list(ConfigKey::AdditionalLanguages, []);
-    Odoo::handle_config_update(&mut session, restored_config, ConfigView::new());
+    Odoo::handle_config_update(&mut session, restored_config, ConfigView::new(), &KeyRemovalToken::for_tests());
 
     let diagnostics = get_diagnostics_for_path(&mut session, &items_xml_path);
     assert!(

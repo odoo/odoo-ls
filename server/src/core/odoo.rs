@@ -27,7 +27,7 @@ use crate::features::completion::CompletionFeature;
 use crate::features::definition::DefinitionFeature;
 use crate::features::hover::HoverFeature;
 use crate::progress_reporter::ProgressReporterPercentage;
-use crate::threads::{send_notification_via, SessionInfo, ThreadMessage, TsServerDiagnostics};
+use crate::threads::{send_notification_via, KeyRemovalToken, SessionInfo, ThreadMessage, TsServerDiagnostics};
 use crate::features::semantic_tokens::SemanticTokensFeature;
 use crate::weak_collections::{WeakMap, WeakSet};
 use crate::utils::{HashMap, is_dir_cs, is_file_cs, range_to_text_range};
@@ -327,7 +327,7 @@ impl SyncOdoo {
         }
     }
 
-    pub fn reset(session: &mut SessionInfo, config: ConfigEntry) {
+    pub fn reset(session: &mut SessionInfo, config: ConfigEntry, key_removal_token: &KeyRemovalToken) {
         session.log_message(MessageType::INFO, S!("Resetting Database..."));
         info!("Resetting database...");
         session.sync_odoo.version = OdooVersion::default();
@@ -346,10 +346,10 @@ impl SyncOdoo {
         session.sync_odoo.language_dependents = WeakSet::new();
         session.sync_odoo.tsserver_bridge = None;
         //drop all entries, except entries of opened files
-        session.sync_odoo.entry_point_mgr.reset_entry_points(&mut session.sync_odoo.symbol_table, false);
+        session.sync_odoo.entry_point_mgr.reset_entry_points(&mut session.sync_odoo.symbol_table, false, key_removal_token);
         session.sync_odoo.component_mgr = ComponentMgr::default();
         session.sync_odoo.oxlinter = None;
-        SyncOdoo::init(session, config);
+        SyncOdoo::init(session, config, key_removal_token);
     }
 
     pub fn default_stdlib() -> String {
@@ -378,7 +378,7 @@ impl SyncOdoo {
         result
     }
 
-    pub fn init(session: &mut SessionInfo, config: ConfigEntry) {
+    pub fn init(session: &mut SessionInfo, config: ConfigEntry, key_removal_token: &KeyRemovalToken) {
         #[cfg(debug_assertions)]
         crate::constants::install_debug_ptr(&session.sync_odoo.symbol_table);
 
@@ -487,9 +487,9 @@ impl SyncOdoo {
         if !session.sync_odoo.config.is_javascript_disabled() && session.sync_odoo.config.is_oxlint_enabled() {
             session.sync_odoo.oxlinter = Some(Arc::new(js_linter::build_oxlinter(session)));
         }
-        if SyncOdoo::load_builtins(session) {
+        if SyncOdoo::load_builtins(session, key_removal_token) {
             session.sync_odoo.state_init = InitState::PYTHON_READY;
-            SyncOdoo::build_database(session);
+            SyncOdoo::build_database(session, key_removal_token);
         }
         if let Some(handle) = tsserver_handle {
             match handle.join() {
@@ -575,7 +575,7 @@ impl SyncOdoo {
         panic!("Unable to find stdlib entry point");
     }
 
-    pub fn load_builtins(session: &mut SessionInfo) -> bool {
+    pub fn load_builtins(session: &mut SessionInfo, key_removal_token: &KeyRemovalToken) -> bool {
         let path = Path::new(&session.sync_odoo.stdlib_dir);
         let builtins_path = path.join("builtins.pyi");
         if !builtins_path.exists() {
@@ -592,14 +592,14 @@ impl SyncOdoo {
         let parent = disk_dir_builtins[0].try_into().expect("Expected disk_dir_builtins[0] to be a DiskDirKey");
         let _builtins_rc_symbol = SymbolTable::create_from_path(session, &builtins_path, parent, false);
         BuildScheduler::queue(session, _builtins_rc_symbol.unwrap().unwrap_buildable_key());
-        BuildScheduler::process_rebuilds(session, false)
+        BuildScheduler::process_rebuilds(session, false, key_removal_token)
     }
 
-    pub fn build_database(session: &mut SessionInfo) {
+    pub fn build_database(session: &mut SessionInfo, key_removal_token: &KeyRemovalToken) {
         session.log_message(MessageType::INFO, String::from("Building Database"));
-        let result = SyncOdoo::build_base(session);
+        let result = SyncOdoo::build_base(session, key_removal_token);
         if result {
-            SyncOdoo::build_modules(session);
+            SyncOdoo::build_modules(session, key_removal_token);
         }
         if DEBUG_SYMBOL_TABLE_METRICS {
             log_symbol_counts(session.st());
@@ -643,7 +643,7 @@ impl SyncOdoo {
         version
     }
 
-    fn build_base(session: &mut SessionInfo) -> bool {
+    fn build_base(session: &mut SessionInfo, key_removal_token: &KeyRemovalToken) -> bool {
         let odoo_path = session.sync_odoo.config.odoo_path().clone();
         let Some(odoo_path) = odoo_path.filter(|odoo_path| Path::new(odoo_path).exists()) else {
             info!("Odoo path not provided or is not a valid path. Continuing in single file mode");
@@ -695,7 +695,7 @@ impl SyncOdoo {
             _ => panic!("Root symbol is not a package or namespace (> 18.0)")
         }
         session.sync_odoo.has_odoo_main_entry = true; // set it now has we need it to parse base addons
-        if !BuildScheduler::process_rebuilds(session, false) {
+        if !BuildScheduler::process_rebuilds(session, false, key_removal_token) {
             return false;
         }
         //search common odoo addons path
@@ -741,7 +741,7 @@ impl SyncOdoo {
         true
     }
 
-    fn build_modules(session: &mut SessionInfo) {
+    fn build_modules(session: &mut SessionInfo, key_removal_token: &KeyRemovalToken) {
         let Some(addons_symbol) = session.sync_odoo.addons_namespace() else {
             let message = S!("OdooLS: Unable to find 'odoo/addons'. Check the addons_paths in your config or your file structure. Skipping addons loading...");
             warn!("{}", message);
@@ -786,10 +786,11 @@ impl SyncOdoo {
             reporter.report_progress(i as u32 * BUILD_PHASE_WEIGHT / n_modules as u32);
 
             if let Some(mut builder) = PythonArchBuilder::new(session.st(), main_entry, module.into()) {
-                BuildScheduler::defer_invalidations(session, |session| builder.load_arch(session));
+                builder.load_arch(session);
             }
             // Drain build queues, skip validation
-            while BuildScheduler::build_one(session, main_entry, false) {
+            // We don't expect module keys to be removed, so this is safe.
+            while BuildScheduler::build_one(session, main_entry, false, key_removal_token) {
                 if session.sync_odoo.terminate_rebuild.load(Ordering::Relaxed) { return; }
             }
 
@@ -802,10 +803,10 @@ impl SyncOdoo {
 
         // Run the held invalidations of sub functions
         BuildScheduler::hold_sub_functions_invalidations(session, false);
-        BuildScheduler::apply_pending_invalidations(session);
+        BuildScheduler::apply_pending_invalidations(session, key_removal_token);
         // Drain validation queue
         let total_items = BuildScheduler::validation_queue_len(session) as u32;
-        while BuildScheduler::build_one(session, main_entry, true) {
+        while BuildScheduler::build_one(session, main_entry, true, key_removal_token) {
             if session.sync_odoo.terminate_rebuild.load(Ordering::Relaxed) { return; }
             let items_left = BuildScheduler::validation_queue_len(session) as u32;
             // report progress (total_items > 0, otherwise loop wouldn't run)
@@ -916,21 +917,19 @@ impl SyncOdoo {
         }
         false
     }
-    pub fn unload_path(session: &mut SessionInfo, path: &Path) {
-        // Unloading a file can invalidate the same dependents many times (once per model it defines, and once
-        // for the file itself): defer the invalidations to reset each dependent only once.
-        BuildScheduler::defer_invalidations(session, |session| Self::unload_path_impl(session, path));
-        BuildScheduler::apply_pending_invalidations(session);
+    pub fn unload_path(session: &mut SessionInfo, path: &Path, key_removal_token: &KeyRemovalToken) {
+        Self::unload_path_impl(session, path, key_removal_token);
+        BuildScheduler::apply_pending_invalidations(session, key_removal_token);
     }
 
-    fn unload_path_impl(session: &mut SessionInfo, path: &Path) {
+    fn unload_path_impl(session: &mut SessionInfo, path: &Path, key_removal_token: &KeyRemovalToken) {
         // file/dir might no longer exist in file system, we can't stat it
         let entries = session.ep_mgr().iter_all().collect::<Vec<_>>();
         for entry in entries {
             // try path as a data or asset file
             if let Some(data_or_asset) = Self::find_data_or_asset_in_ep(session, entry, path) {
                 if let Some(sym) = data_or_asset.upgrade(session.st()) {
-                    SymbolTable::unload(session, sym);
+                    SymbolTable::unload(session, sym, key_removal_token);
                 }
                 continue;
             }
@@ -940,14 +939,14 @@ impl SyncOdoo {
                 if let Some(&path_symbol) = path_symbols.first()
                     && let Ok(file_or_dir) = FileSystemSymbolKey::try_from(path_symbol)
                 {
-                    SymbolTable::unload(session, file_or_dir);
+                    SymbolTable::unload(session, file_or_dir, key_removal_token);
                     continue;
                 }
             }
             // try path as a dir holding data or assets
             for data_or_asset in Self::find_nested_data_and_assets_in_ep(session, entry, path) {
                 if let Some(sym) = data_or_asset.upgrade(session.st()) {
-                    SymbolTable::unload(session, sym);
+                    SymbolTable::unload(session, sym, key_removal_token);
                 }
             }
         }
@@ -1053,7 +1052,7 @@ impl SyncOdoo {
      * could have it in dependencies but are not the main entry. If not found, create a new entry (is useful if the entry was dropped before
      * due to an inclusion in main entry then removed)
      */
-    pub fn get_symbol_of_opened_file(session: &mut SessionInfo, path: &Path) -> Option<SourceFileKey> {
+    pub fn get_symbol_of_opened_file(session: &mut SessionInfo, path: &Path, key_removal_token: &KeyRemovalToken) -> Option<SourceFileKey> {
         let path_str = path.sanitize_cow();
         let path_in_tree = path.to_tree_path();
         for entry in session.ep_mgr().iter_main() {
@@ -1118,9 +1117,9 @@ impl SyncOdoo {
         }
         if !found_an_entry {
             info!("Path {} not found. Creating new entry", path.to_str().expect("unable to stringify path"));
-            if EntryPointMgr::create_new_custom_entry_for_path(session, &path_in_tree.sanitize_cow(), &path_str) {
-                BuildScheduler::process_rebuilds(session, false);
-                return SyncOdoo::get_symbol_of_opened_file(session, path)
+            if EntryPointMgr::create_new_custom_entry_for_path(session, &path_in_tree.sanitize_cow(), &path_str, key_removal_token) {
+                BuildScheduler::process_rebuilds(session, false, key_removal_token);
+                return SyncOdoo::get_symbol_of_opened_file(session, path, key_removal_token)
             }
         }
         None
@@ -1466,7 +1465,7 @@ impl Odoo {
         }
     }
 
-    pub fn init(session: &mut SessionInfo) {
+    pub fn init(session: &mut SessionInfo, key_removal_token: &KeyRemovalToken) {
         let start = std::time::Instant::now();
         session.log_message(MessageType::LOG, String::from("Building new Odoo knowledge database"));
         let config = get_configuration(session);
@@ -1513,7 +1512,7 @@ impl Odoo {
                     return;
                 }
                 session.update_delay_thread_delay_duration(config.auto_refresh_delay());
-                SyncOdoo::init(session, config);
+                SyncOdoo::init(session, config, key_removal_token);
                 session.log_message(MessageType::LOG, format!("End building database in {} seconds. {} detected modules.",
                     (std::time::Instant::now() - start).as_secs(),
                     session.sync_odoo.modules.len()))
@@ -1612,7 +1611,7 @@ impl Odoo {
         info!("Registered Capabilities");
     }
 
-    pub fn handle_hover(session: &mut SessionInfo, params: HoverParams) -> Result<Option<Hover>, ResponseError> {
+    pub fn handle_hover(session: &mut SessionInfo, params: HoverParams, key_removal_token: &KeyRemovalToken) -> Result<Option<Hover>, ResponseError> {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return Ok(None);
         }
@@ -1641,7 +1640,7 @@ impl Odoo {
             _ => return Ok(None),
         };
         let file_path_buf = Path::new(&path);
-        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, file_path_buf) {
+        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, file_path_buf, key_removal_token) {
             if SyncOdoo::is_non_main_manifest_file(session.st(), session.ep_mgr(), file_symbol, file_path_buf) {
                 //If the file is not in main entry, and is a manifest file, we skip it
                 return Ok(None);
@@ -1680,7 +1679,7 @@ impl Odoo {
         Ok(None)
     }
 
-    pub fn handle_semantic_tokens(session: &mut SessionInfo, params: SemanticTokensParams) -> Result<Option<SemanticTokensResult>, ResponseError> {
+    pub fn handle_semantic_tokens(session: &mut SessionInfo, params: SemanticTokensParams, key_removal_token: &KeyRemovalToken) -> Result<Option<SemanticTokensResult>, ResponseError> {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return Ok(None);
         }
@@ -1704,7 +1703,7 @@ impl Odoo {
             _ => return Ok(None),
         };
         let file_path_buf = PathBuf::from(path.clone());
-        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, &file_path_buf) {
+        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, &file_path_buf, key_removal_token) {
             let file_info = session.file_mgr().get_file_info(&path);
             if let Some(file_info) = file_info {
                 if !session.file_mgr()[file_info].file_info_ast.ast.is_built() {
@@ -1743,15 +1742,15 @@ impl Odoo {
         Ok(None)
     }
 
-    pub fn handle_goto_definition(session: &mut SessionInfo, params: GotoDefinitionParams) -> Result<Option<GotoDefinitionResponse>, ResponseError> {
-        Odoo::handle_gotos(session, params, false)
+    pub fn handle_goto_definition(session: &mut SessionInfo, params: GotoDefinitionParams, key_removal_token: &KeyRemovalToken) -> Result<Option<GotoDefinitionResponse>, ResponseError> {
+        Odoo::handle_gotos(session, params, false, key_removal_token)
     }
 
-    pub fn handle_goto_declaration(session: &mut SessionInfo, params: GotoDefinitionParams) -> Result<Option<GotoDeclarationResponse>, ResponseError> {
-        Odoo::handle_gotos(session, params, true)
+    pub fn handle_goto_declaration(session: &mut SessionInfo, params: GotoDefinitionParams, key_removal_token: &KeyRemovalToken) -> Result<Option<GotoDeclarationResponse>, ResponseError> {
+        Odoo::handle_gotos(session, params, true, key_removal_token)
     }
 
-    fn handle_gotos(session: &mut SessionInfo, params: GotoDefinitionParams, is_declaration: bool) -> Result<Option<GotoDeclarationResponse>, ResponseError> {
+    fn handle_gotos(session: &mut SessionInfo, params: GotoDefinitionParams, is_declaration: bool, key_removal_token: &KeyRemovalToken) -> Result<Option<GotoDeclarationResponse>, ResponseError> {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return Ok(None);
         }
@@ -1784,7 +1783,7 @@ impl Odoo {
             _ => return Ok(None),
         };
         let file_path_buf = Path::new(&path);
-        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, file_path_buf) {
+        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, file_path_buf, key_removal_token) {
             if SyncOdoo::is_non_main_manifest_file(session.st(), session.ep_mgr(), file_symbol, file_path_buf) {
                 //If the file is not in main entry, and is a manifest file, we skip it
                 return Ok(None);
@@ -1811,7 +1810,7 @@ impl Odoo {
         Ok(None)
     }
 
-    pub fn handle_references(session: &mut SessionInfo, params: ReferenceParams) -> Result<Option<Vec<Location>>, ResponseError> {
+    pub fn handle_references(session: &mut SessionInfo, params: ReferenceParams, key_removal_token: &KeyRemovalToken) -> Result<Option<Vec<Location>>, ResponseError> {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return Ok(None);
         }
@@ -1823,7 +1822,7 @@ impl Odoo {
         let path = FileMgr::uri2pathname(uri.as_str());
         let file_path = Path::new(&path);
         if [".py", ".pyi", ".xml", ".csv", ".js", ".ts"].iter().any(|ext| uri.ends_with(ext))
-            && let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, file_path)
+            && let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, file_path, key_removal_token)
         {
             if SyncOdoo::is_non_main_manifest_file(session.st(), session.ep_mgr(), file_symbol, file_path) {
                 //If the file is not in main entry, and is a manifest file, we skip it
@@ -1835,13 +1834,13 @@ impl Odoo {
                 if !file_mgr[file_info].file_info_ast.ast.is_built() {
                     FileInfo::prepare_ast(session, file_info);
                 }
-                return Ok(ReferenceFeature::get_references(session, file_symbol, file_info, params.text_document_position.position.line, params.text_document_position.position.character));
+                return Ok(ReferenceFeature::get_references(session, file_symbol, file_info, params.text_document_position.position.line, params.text_document_position.position.character, key_removal_token));
             }
         }
         Ok(None)
     }
 
-    pub fn handle_autocomplete(session: &mut SessionInfo ,params: CompletionParams) -> Result<Option<CompletionResponse>, ResponseError> {
+    pub fn handle_autocomplete(session: &mut SessionInfo, params: CompletionParams, key_removal_token: &KeyRemovalToken) -> Result<Option<CompletionResponse>, ResponseError> {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return Ok(None);
         }
@@ -1871,7 +1870,7 @@ impl Odoo {
             _ => return Ok(None)
         };
         let path_buf = Path::new(&path);
-        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, path_buf) {
+        if let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, path_buf, key_removal_token) {
             if SyncOdoo::is_non_main_manifest_file(session.st(), session.ep_mgr(), file_symbol, path_buf) {
                 //If the file is not in main entry, and is a manifest file, we skip it
                 return Ok(None);
@@ -1974,7 +1973,7 @@ impl Odoo {
         }
     }
 
-    pub fn handle_did_change_watched_files(session: &mut SessionInfo, params: DidChangeWatchedFilesParams) {
+    pub fn handle_did_change_watched_files(session: &mut SessionInfo, params: DidChangeWatchedFilesParams, key_removal_token: &KeyRemovalToken) {
         let mut to_create = vec![];
         let mut to_delete = vec![];
         let mut to_change = vec![];
@@ -1994,19 +1993,19 @@ impl Odoo {
         if !to_create.is_empty() {
             Odoo::handle_did_create(session, CreateFilesParams {
                 files: to_create
-            });
+            }, key_removal_token);
         }
         if !to_delete.is_empty() {
             Odoo::handle_did_delete(session, DeleteFilesParams {
                 files: to_delete
-            });
+            }, key_removal_token);
         }
         if !to_change.is_empty() {
-            Odoo::handle_file_update(session, &to_change);
+            Odoo::handle_file_update(session, &to_change, key_removal_token);
         }
     }
 
-    fn handle_file_update(session: &mut SessionInfo, file_uris: &[Uri]) {
+    fn handle_file_update(session: &mut SessionInfo, file_uris: &[Uri], key_removal_token: &KeyRemovalToken) {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return
         }
@@ -2020,19 +2019,19 @@ impl Odoo {
                     continue;
                 }
             };
-            if Odoo::check_handle_config_file_update(session, &path) {
+            if Odoo::check_handle_config_file_update(session, &path, key_removal_token) {
                 continue; //config file update, handled by the config file handler
             }
             session.log_message(MessageType::INFO, format!("File update: {}", path.sanitize_cow()));
             let file_extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
             let (valid, updated) = Odoo::update_file_cache(session, &path.sanitize_cow(), file_extension, None, -100);
             if valid && updated {
-                Odoo::update_file_index(session, &path, file_extension, false, true);
+                Odoo::update_file_index(session, &path, file_extension, false, true, key_removal_token);
             }
         }
     }
 
-    pub fn handle_did_open(session: &mut SessionInfo, params: DidOpenTextDocumentParams) {
+    pub fn handle_did_open(session: &mut SessionInfo, params: DidOpenTextDocumentParams, key_removal_token: &KeyRemovalToken) {
         //to implement Incremental update of file caches, we have to handle DidOpen notification, to be sure
         // that we use the same base version of the file for future incrementation.
         match params.text_document.uri.scheme().map(|scheme| scheme.to_lowercase()) {
@@ -2090,23 +2089,23 @@ impl Odoo {
                                 // A didOpen can arrive before didCreate. If path is a new asset,
                                 // load it here so it doesn't become a custom entry point
                                 if ModuleSymbol::load_path_assets(session, &path) {
-                                    BuildScheduler::process_rebuilds(session, false);
+                                    BuildScheduler::process_rebuilds(session, false, key_removal_token);
                                     return;
                                 }
                                 //main entry doesn't handle this file. Let's test customs entries, or create a new one
                                 let custom_entry_points = session.sync_odoo.entry_point_mgr.custom_entry_points();
                                 for &custom_entry in custom_entry_points {
                                     if session.ep_mgr()[custom_entry].path() == tree_path.sanitize_cow() {
-                                        if updated{
-                                            Odoo::update_file_index(session, &path, file_extension, true, false);
+                                        if updated {
+                                            Odoo::update_file_index(session, &path, file_extension, true, false, key_removal_token);
                                         }
                                         return;
                                     }
                                 }
-                                EntryPointMgr::create_new_custom_entry_for_path(session, &tree_path.sanitize_cow(), &sanitized_path);
-                                BuildScheduler::process_rebuilds(session, false);
+                                EntryPointMgr::create_new_custom_entry_for_path(session, &tree_path.sanitize_cow(), &sanitized_path, key_removal_token);
+                                BuildScheduler::process_rebuilds(session, false, key_removal_token);
                             } else if updated {
-                                Odoo::update_file_index(session, &path, file_extension, true, false);
+                                Odoo::update_file_index(session, &path, file_extension, true, false, key_removal_token);
                             }
                         }
                     },
@@ -2134,11 +2133,11 @@ impl Odoo {
                         return
                     }
                     if updated {
-                        SyncOdoo::unload_path(session, Path::new(&path));
+                        SyncOdoo::unload_path(session, Path::new(&path), key_removal_token);
                     }
                 }
                 EntryPointMgr::create_new_untitled_entry_for_path(session, &path);
-                BuildScheduler::process_rebuilds(session, false);
+                BuildScheduler::process_rebuilds(session, false, key_removal_token);
             }, // temporary file
             Some(scheme) => {
                 warn!("Unsupported URI scheme: {}", scheme);
@@ -2149,7 +2148,7 @@ impl Odoo {
         }
     }
 
-    pub fn handle_did_close(session: &mut SessionInfo, params: DidCloseTextDocumentParams) {
+    pub fn handle_did_close(session: &mut SessionInfo, params: DidCloseTextDocumentParams, key_removal_token: &KeyRemovalToken) {
         let path = match params.text_document.uri.scheme().map(|scheme| scheme.to_lowercase()) {
             Some(schema) if schema == "file" => {
                 match params.text_document.uri.to_file_path().map(|path_buf| path_buf.sanitize()){
@@ -2182,20 +2181,20 @@ impl Odoo {
             file_mgr[file_info].opened = false;
             file_mgr[file_info].version = None;
         }
-        session.sync_odoo.entry_point_mgr.remove_entries_with_path(&mut session.sync_odoo.symbol_table, &Path::new(&path).to_tree_path().sanitize_cow());
+        session.sync_odoo.entry_point_mgr.remove_entries_with_path(&mut session.sync_odoo.symbol_table, &Path::new(&path).to_tree_path().sanitize_cow(), key_removal_token);
         let path_exists = !FileMgr::is_untitled(&path) && Path::new(&path).exists();
         if !path_exists {
-            SyncOdoo::unload_path(session, Path::new(&path));
+            SyncOdoo::unload_path(session, Path::new(&path), key_removal_token);
             FileMgr::delete_file_path(session, &path);
         } else if session.sync_odoo.has_only_external_symbols(Path::new(&path)) {
             FileMgr::delete_file_path(session, &path);
         }
     }
 
-    pub fn on_new_path(session: &mut SessionInfo, path: &str) {
+    pub fn on_new_path(session: &mut SessionInfo, path: &str, key_removal_token: &KeyRemovalToken) {
         ModuleSymbol::load_path_assets(session, Path::new(path));
         Self::search_symbols_to_rebuild(session, path);
-        Self::create_module_if_in_addons(session, path);
+        Self::create_module_if_in_addons(session, path, key_removal_token);
     }
 
     fn search_symbols_to_rebuild(session: &mut SessionInfo, path: &str) {
@@ -2214,7 +2213,7 @@ impl Odoo {
         }
     }
 
-    fn create_module_if_in_addons(session: &mut SessionInfo, path: &str) {
+    fn create_module_if_in_addons(session: &mut SessionInfo, path: &str, key_removal_token: &KeyRemovalToken) {
         let path_for_tree = Path::new(path).to_tree_path();
         // test if the new path is a new module under odoo/addons namespace.
         let Some(parent_path) = path_for_tree.parent().map(|parent| parent.sanitize_cow().into_owned()) else {
@@ -2237,14 +2236,14 @@ impl Odoo {
         if !session.st()[addons].directories().iter().any(|d| d.path == parent_path) {
             return;
         }
-        if let Some(module_symbol) = Self::create_or_replace_module(session, &path_for_tree, addons) {
+        if let Some(module_symbol) = Self::create_or_replace_module(session, &path_for_tree, addons, key_removal_token) {
             BuildScheduler::queue(session, BuildableSymbolKey::Module(module_symbol));
         }
     }
  
     /// Create the module at `path` under `addons`, or replace non-module symbol that already holds
     /// the name - e.g. namespace or a package before `__manifest__.py` existed.
-    fn create_or_replace_module(session: &mut SessionInfo, path: &Path, addons: NamespaceKey) -> Option<ModuleKey> {
+    fn create_or_replace_module(session: &mut SessionInfo, path: &Path, addons: NamespaceKey, key_removal_token: &KeyRemovalToken) -> Option<ModuleKey> {
         let existing = match SymbolTable::create_module_from_path(session, path, addons) {
             Ok(module) => return Some(module),
             Err(CreateError::NothingOnDisk) => return None, // not a module dir
@@ -2256,7 +2255,7 @@ impl Odoo {
             return None;
         }
         let existing_fs_key = FileSystemSymbolKey::try_from(existing).ok()?;
-        SymbolTable::unload(session, existing_fs_key);
+        SymbolTable::unload(session, existing_fs_key, key_removal_token);
         match SymbolTable::create_module_from_path(session, path, addons) {
             Ok(module) => Some(module),
             Err(CreateError::Existing(_)) => unreachable!("name freed by the unload just above"),
@@ -2269,7 +2268,7 @@ impl Odoo {
         }
     }
 
-    pub fn handle_did_rename(session: &mut SessionInfo, params: RenameFilesParams) {
+    pub fn handle_did_rename(session: &mut SessionInfo, params: RenameFilesParams, key_removal_token: &KeyRemovalToken) {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return
         }
@@ -2279,19 +2278,19 @@ impl Odoo {
             session.log_message(MessageType::INFO, format!("Renaming {} to {}", old_path, new_path));
             //1 - delete old uri
             session.sync_odoo.opened_files.retain(|x| x != &old_path.clone());
-            SyncOdoo::unload_path(session, Path::new(&old_path));
+            SyncOdoo::unload_path(session, Path::new(&old_path), key_removal_token);
             FileMgr::delete_path_recursive(session, &old_path);
-            session.sync_odoo.entry_point_mgr.remove_entries_with_path(&mut session.sync_odoo.symbol_table, &old_path);
-            BuildScheduler::process_rebuilds(session, false);
+            session.sync_odoo.entry_point_mgr.remove_entries_with_path(&mut session.sync_odoo.symbol_table, &old_path, key_removal_token);
+            BuildScheduler::process_rebuilds(session, false, key_removal_token);
             //2 - create new document
             let new_path_buf = Path::new(&new_path);
             let new_path_updated = new_path_buf.to_tree_path().sanitize();
-            Odoo::on_new_path(session, &new_path_updated);
-            BuildScheduler::process_rebuilds(session, false);
+            Odoo::on_new_path(session, &new_path_updated, key_removal_token);
+            BuildScheduler::process_rebuilds(session, false, key_removal_token);
         }
     }
 
-    pub fn handle_did_create(session: &mut SessionInfo, params: CreateFilesParams) {
+    pub fn handle_did_create(session: &mut SessionInfo, params: CreateFilesParams, key_removal_token: &KeyRemovalToken) {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return
         }
@@ -2299,12 +2298,12 @@ impl Odoo {
             let path = FileMgr::uri2pathname(&f.uri);
             let path_updated = Path::new(&path).to_tree_path().to_str().unwrap().to_string();
             session.log_message(MessageType::INFO, format!("Creating {}", path.clone()));
-            Odoo::on_new_path(session, &path_updated);
+            Odoo::on_new_path(session, &path_updated, key_removal_token);
         }
-        BuildScheduler::process_rebuilds(session, false);
+        BuildScheduler::process_rebuilds(session, false, key_removal_token);
     }
 
-    pub fn handle_did_delete(session: &mut SessionInfo, params: DeleteFilesParams) {
+    pub fn handle_did_delete(session: &mut SessionInfo, params: DeleteFilesParams, key_removal_token: &KeyRemovalToken) {
         if session.sync_odoo.state_init == InitState::NOT_READY {
             return
         }
@@ -2314,15 +2313,15 @@ impl Odoo {
             let file_mgr = session.file_mgr();
             let is_open_file = file_mgr.get_file_info(&path).is_some_and(|fi| file_mgr[fi].opened);
             if !is_open_file {
-                SyncOdoo::unload_path(session, Path::new(&path));
+                SyncOdoo::unload_path(session, Path::new(&path), key_removal_token);
                 FileMgr::delete_path_recursive(session, &path);
-                session.sync_odoo.entry_point_mgr.remove_entries_with_path(&mut session.sync_odoo.symbol_table, &Path::new(&path).to_tree_path().sanitize_cow());
+                session.sync_odoo.entry_point_mgr.remove_entries_with_path(&mut session.sync_odoo.symbol_table, &Path::new(&path).to_tree_path().sanitize_cow(), key_removal_token);
             }
         }
-        BuildScheduler::process_rebuilds(session, false);
+        BuildScheduler::process_rebuilds(session, false, key_removal_token);
     }
 
-    pub fn handle_did_change(session: &mut SessionInfo, params: DidChangeTextDocumentParams) {
+    pub fn handle_did_change(session: &mut SessionInfo, params: DidChangeTextDocumentParams, key_removal_token: &KeyRemovalToken) {
         let (scheme, path) = match params.text_document.uri.scheme().map(|scheme| scheme.to_lowercase()) {
             Some(schema) if schema == "file" => {
                 match params.text_document.uri.to_file_path(){
@@ -2352,7 +2351,7 @@ impl Odoo {
         };
         let (valid, updated) = Odoo::update_file_cache(session, &path, file_extension, Some(&params.content_changes), params.text_document.version);
         if session.sync_odoo.state_init != InitState::NOT_READY && valid && updated {
-            Odoo::update_file_index(session, path_buf, file_extension, false, false);
+            Odoo::update_file_index(session, path_buf, file_extension, false, false, key_removal_token);
             if ["js", "ts"].contains(&file_extension)
                 && let Some(bridge) = session.sync_odoo.tsserver_bridge.as_mut() {
                     for change in &params.content_changes {
@@ -2377,7 +2376,7 @@ impl Odoo {
         }
     }
 
-    pub fn handle_did_save(session: &mut SessionInfo, params: DidSaveTextDocumentParams) {
+    pub fn handle_did_save(session: &mut SessionInfo, params: DidSaveTextDocumentParams, key_removal_token: &KeyRemovalToken) {
         let path = match params.text_document.uri.to_file_path() {
             Ok(path) => path,
             Err(error) => {
@@ -2387,7 +2386,7 @@ impl Odoo {
                 return;
             }
         };
-        if Odoo::check_handle_config_file_update(session, &path) {
+        if Odoo::check_handle_config_file_update(session, &path, key_removal_token) {
             return; //config file update, handled by the config file handler
         }
         session.log_message(MessageType::INFO, format!("File saved: {}", path.sanitize_cow()));
@@ -2417,9 +2416,9 @@ impl Odoo {
         (false, false)
     }
 
-    pub fn update_file_index(session: &mut SessionInfo, path: &Path, extension: &str, _is_open: bool, force_delay: bool) {
+    pub fn update_file_index(session: &mut SessionInfo, path: &Path, extension: &str, _is_open: bool, force_delay: bool, key_removal_token: &KeyRemovalToken) {
         if Odoo::is_recognized_extension(session, extension) || Odoo::is_config_workspace_file(session, path){
-            SessionInfo::request_update_file_index(session, path, force_delay);
+            SessionInfo::request_update_file_index(session, path, force_delay, key_removal_token);
         }
     }
 
@@ -2485,7 +2484,7 @@ impl Odoo {
 
     /// Checks if the given path is a configuration file and handles the update accordingly.
     /// Returns true if the path is a configuration file and was handled, false otherwise.
-    fn check_handle_config_file_update(session: &mut SessionInfo, path: &Path) -> bool {
+    fn check_handle_config_file_update(session: &mut SessionInfo, path: &Path, key_removal_token: &KeyRemovalToken) -> bool {
         // Check if the change is affecting a config file
         if Odoo::is_config_workspace_file(session, path) {
             let config_name = session.sync_odoo.selected_config.clone().unwrap_or(DEFAULT_PROFILE_NAME.to_string());
@@ -2502,7 +2501,7 @@ impl Odoo {
 
             match config_result {
                 Ok((new_config, cfg_file)) => {
-                    Odoo::handle_config_update(session, new_config, cfg_file);
+                    Odoo::handle_config_update(session, new_config, cfg_file, key_removal_token);
                 }
                 Err(err) => {
                     // Invalid config, send a notification to the user and add the error to the logs
@@ -2526,7 +2525,7 @@ impl Odoo {
         }
     }
 
-    pub fn handle_config_update(session: &mut SessionInfo, new_config: ConfigEntry, cfg_file: ConfigView) {
+    pub fn handle_config_update(session: &mut SessionInfo, new_config: ConfigEntry, cfg_file: ConfigView, key_removal_token: &KeyRemovalToken) {
         if config::needs_restart(&session.sync_odoo.config, &new_config) {
             // Changes require a restart, ask the client to restart the server
             session.send_notification(OdooNotification::RestartNeeded, ());
@@ -2541,7 +2540,7 @@ impl Odoo {
         session.update_delay_thread_delay_duration(session.sync_odoo.config.auto_refresh_delay());
         if languages_changed {
             SyncOdoo::revalidate_language_dependents(session);
-            BuildScheduler::process_rebuilds(session, false);
+            BuildScheduler::process_rebuilds(session, false, key_removal_token);
         }
     }
 
