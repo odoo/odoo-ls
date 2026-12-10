@@ -11,6 +11,7 @@ use crate::core::file_mgr::Ast;
 use crate::core::symbols::symbol_table_impl::{MemberCache, MemberFlag};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
+use crate::core::odoo::SyncOdoo;
 use crate::core::symbols::symbol_keys::{ClassKey, ModelSymbolKey, ModuleKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey};
 use crate::{constants::*, oyarn};
 use crate::core::symbols::{ModuleSymbol};
@@ -462,6 +463,18 @@ impl PythonValidator {
                             }
                             session.st_mut().not_found_models_mut(file_symbol).unwrap().insert(oyarn!("{comodel_field_name}"), BuildSteps::ARCH_EVAL);
                             { let main_entry = session.sync_odoo.get_main_entry(); session.ep_mgr_mut()[main_entry].not_found_symbols_for_models.insert(file_symbol); }
+                        }
+                    }
+                    if let Some(groups) = eval_weak.get_weak().context.get(ContextKey::Groups).map(ContextValue::as_str)
+                        && let Some(groups_range) = eval_weak.get_weak().context.get(ContextKey::GroupsArgRange).map(ContextValue::as_text_range)
+                        && let Some(file_symbol) = session.st().get_file(class.into()) {
+                        // an entry may be negated with '!', and a lone '.' is odoo.fields.NO_ACCESS
+                        let missing_groups = groups.split(',').map(|group| group.trim().trim_start_matches('!'))
+                            .filter(|group| !group.is_empty() && *group != "."
+                                && !SyncOdoo::is_group_xml_id(session, file_symbol, group, TextRange::default(), &mut vec![]))
+                            .collect::<Vec<_>>();
+                        if !missing_groups.is_empty() {
+                            self.diagnostics.extend(create_diag(session, DiagnosticCode::OLS05054, &[&missing_groups.join(", ")], groups_range));
                         }
                     }
                     for (special_fn_field_name, special_fn_field_arg_range) in [
