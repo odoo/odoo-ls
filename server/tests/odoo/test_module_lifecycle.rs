@@ -1,5 +1,6 @@
 //! Lifecycle of a module directory under `odoo/addons`.
 
+use odoo_ls_server::threads::KeyRemovalToken;
 use assert_fs::TempDir;
 use assert_fs::prelude::*;
 use lsp_types::{CreateFilesParams, FileCreate};
@@ -46,7 +47,7 @@ fn test_namespace_becomes_module_when_manifest_is_created() {
     fs::write(&manifest, "{'name': 'foo'}\n").unwrap();
     Odoo::handle_did_create(&mut session, CreateFilesParams {
         files: vec![FileCreate { uri: FileMgr::pathname2uri(&manifest.sanitize()).to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     let child = session.st()[addons].get_child("foo");
     assert!(

@@ -1,5 +1,6 @@
 // Test the hover feature by calling get_hover on various symbols in the test addons.
 
+use odoo_ls_server::threads::KeyRemovalToken;
 use odoo_ls_server::core::file_mgr::FileInfoKey;
 use odoo_ls_server::core::file_mgr::FileMgr;
 use odoo_ls_server::core::odoo::SyncOdoo;
@@ -28,7 +29,8 @@ pub fn test_hover_on_model_field_and_method(mut session: SessionInfo) {
     // Use get_file_info().symbol instead of get_file_symbol
     let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&test_file)
+        Path::new(&test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -186,7 +188,8 @@ pub fn test_hover_inverse_name_o2m(mut session: SessionInfo) {
     // Use get_file_info().symbol instead of get_file_symbol
     let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&test_file)
+        Path::new(&test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -207,7 +210,8 @@ pub fn test_hover_on_namespace_and_module(mut session: SessionInfo) {
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
     let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&test_file)
+        Path::new(&test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -279,7 +283,8 @@ pub fn test_definition(mut session: SessionInfo) {
     // Use get_file_info().symbol instead of get_file_symbol
     let Some(m1_tf_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&module1_test_file)
+        Path::new(&module1_test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -288,7 +293,8 @@ pub fn test_definition(mut session: SessionInfo) {
     // Use get_file_info().symbol instead of get_file_symbol
     let Some(m2_tf_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&module2_test_file)
+        Path::new(&module2_test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -475,7 +481,8 @@ pub fn test_definition_csv(mut session: SessionInfo) {
     // Use get_file_info().symbol instead of get_file_symbol
     let Some(mcsv_tf_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&module_csv_test_file)
+        Path::new(&module_csv_test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -553,7 +560,7 @@ pub fn test_definition_csv(mut session: SessionInfo) {
     let bikes_csv = test_addons_path.join("module_for_diagnostics").join("data").join("bikes.bike.csv").sanitize();
     let wheels_csv = test_addons_path.join("module_for_diagnostics").join("data").join("bike_parts.wheel.csv").sanitize();
     let bikes_file_info = session.file_mgr().get_file_info(&bikes_csv).unwrap();
-    let Some(bikes_file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&bikes_csv)) else {
+    let Some(bikes_file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&bikes_csv), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
     // line 1 is bike_m2m_ok,Ok Bike,"bike_wheel_6,module_for_diagnostics.bike_wheel_6"
@@ -572,7 +579,8 @@ pub fn test_model_subscription(mut session: SessionInfo) {
     let test_file = test_addons_path.join("module_1").join("models").join("base_test_models.py").sanitize();
     let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&test_file)
+        Path::new(&test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -599,7 +607,8 @@ pub fn test_lambda_parameter_scoping(mut session: SessionInfo) {
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
     let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
-        Path::new(&test_file)
+        Path::new(&test_file),
+        &KeyRemovalToken::for_tests()
     ) else {
         panic!("Failed to get file symbol");
     };
@@ -667,7 +676,7 @@ pub fn test_csv_ranges_unquoted_lf(mut session: SessionInfo) {
     assert!(Path::new(&csv_file).exists(), "Test file does not exist: {}", csv_file);
 
     let file_info = session.file_mgr().get_file_info(&csv_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -732,7 +741,7 @@ pub fn test_csv_ranges_quoted_lf(mut session: SessionInfo) {
     assert!(Path::new(&csv_file).exists(), "Test file does not exist: {}", csv_file);
 
     let file_info = session.file_mgr().get_file_info(&csv_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -798,7 +807,7 @@ pub fn test_csv_ranges_unquoted_crlf(mut session: SessionInfo) {
     assert!(Path::new(&csv_file).exists(), "Test file does not exist: {}", csv_file);
 
     let file_info = session.file_mgr().get_file_info(&csv_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -860,7 +869,7 @@ pub fn test_csv_ranges_quoted_crlf(mut session: SessionInfo) {
     assert!(Path::new(&csv_file).exists(), "Test file does not exist: {}", csv_file);
 
     let file_info = session.file_mgr().get_file_info(&csv_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&csv_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -928,6 +937,7 @@ pub fn test_xml_hover(mut session: SessionInfo) {
     let Some(xml_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         Path::new(&xml_file_path),
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get XML file symbol for {}", xml_file_path);
     };
@@ -939,6 +949,7 @@ pub fn test_xml_hover(mut session: SessionInfo) {
     let Some(py_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session,
         Path::new(&py_file_path),
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get Python file symbol");
     };
@@ -1066,6 +1077,7 @@ pub fn test_xml_definition(mut session: SessionInfo) {
 
     let Some(xml_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session, Path::new(&xml_file_path),
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get XML file symbol for {}", xml_file_path);
     };
@@ -1075,6 +1087,7 @@ pub fn test_xml_definition(mut session: SessionInfo) {
     let py_file_info = session.file_mgr().get_file_info(&py_file_path).unwrap();
     let Some(py_file_symbol) = SyncOdoo::get_symbol_of_opened_file(
         &mut session, Path::new(&py_file_path),
+        &KeyRemovalToken::for_tests(),
     ) else {
         panic!("Failed to get Python file symbol");
     };
@@ -1244,7 +1257,7 @@ struct Fixture {
 impl Fixture {
     fn open(session: &mut SessionInfo, path: &str) -> Fixture {
         let file_info = session.file_mgr().get_file_info(path).unwrap();
-        let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(path)) else {
+        let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(path), &KeyRemovalToken::for_tests()) else {
             panic!("Failed to get file symbol of {path}");
         };
         let lines = fs::read_to_string(path).unwrap().lines().map(str::to_string).collect();

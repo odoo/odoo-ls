@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 use odoo_ls_server::constants::BuildSteps;
 use odoo_ls_server::core::build_scheduler::BuildScheduler;
@@ -26,7 +27,7 @@ pub fn test_instance_attributes_definition(mut session: SessionInfo) {
         .join("tests/data/addons/module_1/models/instance_attr_probe.py")
         .sanitize();
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // `paths.memo`: assigned in `AssetPaths.__init__`. Invalidating the validation of its file puts its
@@ -38,10 +39,10 @@ pub fn test_instance_attributes_definition(mut session: SessionInfo) {
     let asset_paths = asset_paths[0];
     let ir_asset_file = session.st().get_file(asset_paths).unwrap();
     BuildScheduler::invalidate(&mut session, ir_asset_file, BuildSteps::VALIDATION);
-    BuildScheduler::apply_pending_invalidations(&mut session);
+    BuildScheduler::apply_pending_invalidations(&mut session, &KeyRemovalToken::for_tests());
     assert!(session.st().get_ext_symbol(asset_paths, "memo").is_empty());
     // as done before a goto definition request
-    BuildScheduler::process_rebuilds(&mut session, true);
+    BuildScheduler::process_rebuilds(&mut session, true, &KeyRemovalToken::for_tests());
     let ir_asset = std::fs::read_to_string(Path::new(&env::var("COMMUNITY_PATH").unwrap()).join("odoo/addons/base/models/ir_asset.py")).unwrap();
     let class_start = ir_asset.lines().position(|l| l.starts_with("class AssetPaths")).unwrap();
     let class_end = class_start + 1 + ir_asset.lines().skip(class_start + 1).position(|l| l.starts_with("class ")).unwrap_or(usize::MAX - class_start - 1);

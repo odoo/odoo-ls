@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::fs;
 use std::path::Path;
 
@@ -37,8 +38,8 @@ fn test_open_assign_py(mut session: SessionInfo) {
             version: 1,
             text: fs::read_to_string(&path).expect("unable to read assign.py"),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     assert_eq!(count_a(&session), 1);
 }
 

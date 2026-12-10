@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -27,7 +28,7 @@ pub fn test_depends_kwarg_nested_field_completion(mut session: SessionInfo) {
 
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -48,7 +49,7 @@ pub fn test_list_element_completion(mut session: SessionInfo) {
     let disk_text = std::fs::read_to_string(&test_file).expect("Test file does not exist");
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -94,10 +95,10 @@ pub fn test_lambda_is_not_a_member(mut session: SessionInfo) {
             text,
         }
     };
-    Odoo::handle_did_open(&mut session, did_open_params);
+    Odoo::handle_did_open(&mut session, did_open_params, &KeyRemovalToken::for_tests());
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -116,7 +117,7 @@ pub fn test_ext_symbols_completion(mut session: SessionInfo) {
     let test_file = test_addons_path.join("module_1").join("models").join("to_complete.py").sanitize();
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -139,7 +140,7 @@ pub fn test_compute_sql_kwarg_method_completion(mut session: SessionInfo) {
 
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -159,7 +160,7 @@ pub fn test_selection_field_method_completion(mut session: SessionInfo) {
 
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -183,7 +184,7 @@ pub fn test_call_argument_completion(mut session: SessionInfo) {
     let content = std::fs::read_to_string(&test_file).expect("Test file does not exist");
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -223,7 +224,7 @@ pub fn test_domain_operator_completion(mut session: SessionInfo) {
     let content = std::fs::read_to_string(&test_file).expect("Test file does not exist");
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -255,7 +256,7 @@ pub fn test_init_storage_kwarg_method_completion(mut session: SessionInfo) {
 
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -275,7 +276,7 @@ pub fn test_magic_field_comodel_completion(mut session: SessionInfo) {
     let content = std::fs::read_to_string(&test_file).expect("Test file does not exist");
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 
@@ -292,7 +293,7 @@ pub fn test_import_completion_with_normalized_name(mut session: SessionInfo) {
     let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
     let test_file = test_addons_path.join("module_semantic_tokens").join("models").join("sem_tokens_non_ascii.py").sanitize();
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
     // Cursor right after `ｏ` (UTF-16 columns) in `import ｏｓ` (0-indexed line 3) and in
@@ -331,10 +332,10 @@ pub fn test_object_members_completion(mut session: SessionInfo) {
             text,
         }
     };
-    Odoo::handle_did_open(&mut session, did_open_params);
+    Odoo::handle_did_open(&mut session, did_open_params, &KeyRemovalToken::for_tests());
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol");
     };
 

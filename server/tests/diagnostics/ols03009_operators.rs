@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use lsp_types::NumberOrString;
 use odoo_ls_server::core::odoo::SyncOdoo;
 use odoo_ls_server::odoo_version::OdooVersion;
-use odoo_ls_server::threads::SessionInfo;
+use odoo_ls_server::threads::{KeyRemovalToken, SessionInfo};
 use odoo_ls_server::utils::PathSanitizer;
 
 use crate::common::*;
@@ -15,7 +15,7 @@ pub fn test_ols03009_version_operators(mut session: SessionInfo) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/addons/module_for_diagnostics/models/domain_operators.py")
         .sanitize();
-    let file_sym = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+    let file_sym = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("file symbol for domain_operators.py");
     let lines: Vec<String> = std::fs::read_to_string(&path).unwrap().lines().map(str::to_string).collect();
     // The line of the leaf using `operator`

@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -44,8 +45,8 @@ pub fn test_delete_open_file_then_edit_it(mut session: SessionInfo) {
             version: 1,
             text: POINT_CONTENT.to_string(),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     assert!(session.file_mgr().get_file_info(&point_path).is_some());
     assert!(session.sync_odoo.opened_files.contains(&point_path));
     let point_sym_before = session.sync_odoo.get_symbol(&point_path, (&[], &["Thing"]), u32::MAX);
@@ -54,7 +55,7 @@ pub fn test_delete_open_file_then_edit_it(mut session: SessionInfo) {
     // 2. point.py gets deleted while the tab stays open (no didClose).
     Odoo::handle_did_delete(&mut session, DeleteFilesParams {
         files: vec![FileDelete { uri: point_uri.to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(session.sync_odoo.opened_files.contains(&point_path), "delete must not implicitly close it");
     assert!(session.file_mgr().get_file_info(&point_path).is_some(), "FileInfo must survive");
@@ -71,7 +72,7 @@ pub fn test_delete_open_file_then_edit_it(mut session: SessionInfo) {
             range_length: None,
             text: "x".to_string(),
         }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     let file_info = session.file_mgr().get_file_info(&point_path)
         .expect("FileInfo must still exist after the incremental edit");
@@ -94,18 +95,18 @@ pub fn test_delete_open_file_then_close_it_clears_everything(mut session: Sessio
             version: 1,
             text: POINT_CONTENT.to_string(),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     std::fs::remove_file(&point_path).unwrap();
     Odoo::handle_did_delete(&mut session, DeleteFilesParams {
         files: vec![FileDelete { uri: point_uri.to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
     assert!(session.file_mgr().get_file_info(&point_path).is_some(), "must survive the delete while open");
 
     // 2. The user eventually closes the tab without ever reopening it.
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: point_uri },
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         session.file_mgr().get_file_info(&point_path).is_none(),
@@ -137,17 +138,17 @@ pub fn test_feature_request_on_deleted_open_file_does_not_resurrect_a_phantom_en
             version: 1,
             text: POINT_CONTENT.to_string(),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     let entries_before = session.sync_odoo.entry_point_mgr.custom_entry_points().len();
 
     std::fs::remove_file(&point_path).unwrap();
     Odoo::handle_did_delete(&mut session, DeleteFilesParams {
         files: vec![FileDelete { uri: point_uri.to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     // Simulate hover/completion/goto-definition on the still-open buffer.
-    let resolved = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&point_path));
+    let resolved = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&point_path), &KeyRemovalToken::for_tests());
     assert!(resolved.is_some(), "should resolve the real, still-live symbol");
     assert_eq!(
         session.sync_odoo.entry_point_mgr.custom_entry_points().len(), entries_before,
@@ -158,7 +159,7 @@ pub fn test_feature_request_on_deleted_open_file_does_not_resurrect_a_phantom_en
     // feature request had never happened.
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: point_uri },
-    });
+    }, &KeyRemovalToken::for_tests());
     assert!(
         session.file_mgr().get_file_info(&point_path).is_none(),
         "a feature request must not be able to silently disable cleanup"
@@ -178,11 +179,11 @@ pub fn test_delete_open_file_then_recreate_it_keeps_it(mut session: SessionInfo)
             version: 1,
             text: POINT_CONTENT.to_string(),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     Odoo::handle_did_delete(&mut session, DeleteFilesParams {
         files: vec![FileDelete { uri: point_uri.to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
     assert!(session.file_mgr().get_file_info(&point_path).is_some(), "must survive the delete while open");
 
     // 2. The user edits the still-open buffer (never saved yet).
@@ -193,7 +194,7 @@ pub fn test_delete_open_file_then_recreate_it_keeps_it(mut session: SessionInfo)
             range_length: None,
             text: "renamed_method".to_string(),
         }],
-    });
+    }, &KeyRemovalToken::for_tests());
     let edited_content = session.file_mgr()[
         session.file_mgr().get_file_info(&point_path).unwrap()
         ].file_info_ast.text_document.as_ref().unwrap().contents().to_string();
@@ -202,8 +203,8 @@ pub fn test_delete_open_file_then_recreate_it_keeps_it(mut session: SessionInfo)
     std::fs::write(&point_path, &edited_content).unwrap();
     Odoo::handle_did_create(&mut session, CreateFilesParams {
         files: vec![FileCreate { uri: point_uri.to_string() }],
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
 
     assert!(
         session.sync_odoo.entry_point_mgr.custom_entry_points().iter().any(|&ep| session.ep_mgr()[ep].path() == point_path),
@@ -221,7 +222,7 @@ pub fn test_delete_open_file_then_recreate_it_keeps_it(mut session: SessionInfo)
     // 4. Closing a legitimately-tracked-again file must keep its FileInfo.
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: point_uri },
-    });
+    }, &KeyRemovalToken::for_tests());
     assert!(session.file_mgr().get_file_info(&point_path).is_some());
 }
 
@@ -236,8 +237,8 @@ pub fn test_directory_delete_with_nested_open_file_is_not_deferred(mut session: 
     let point_uri = FileMgr::pathname2uri(&point_path);
     let pkg_init = Path::new(&dir).join("__init__.py").sanitize();
 
-    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &dir, &pkg_init);
-    BuildScheduler::process_rebuilds(&mut session, false);
+    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &dir, &pkg_init, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     Odoo::handle_did_open(&mut session, DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: point_uri,
@@ -245,8 +246,8 @@ pub fn test_directory_delete_with_nested_open_file_is_not_deferred(mut session: 
             version: 1,
             text: point_content,
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     assert!(session.file_mgr()[session.file_mgr().get_file_info(&point_path).unwrap()].opened);
     assert!(!session.sync_odoo.get_symbol(&dir, (&["models", "point"], &["Thing"]), u32::MAX).is_empty());
 
@@ -255,7 +256,7 @@ pub fn test_directory_delete_with_nested_open_file_is_not_deferred(mut session: 
     // unlike the bare `models` subdir, which `unload_path` can't resolve at all.
     Odoo::handle_did_delete(&mut session, DeleteFilesParams {
         files: vec![FileDelete { uri: FileMgr::pathname2uri(&dir).to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         session.sync_odoo.get_symbol(&dir, (&["models", "point"], &["Thing"]), u32::MAX).is_empty(),

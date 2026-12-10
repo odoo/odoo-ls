@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 
 use odoo_ls_server::core::symbols::symbol_keys::KeyValidator;
@@ -33,7 +34,7 @@ pub fn test_custom_entry_point_teardown_frees_entry_and_root(mut session: Sessio
     session
         .sync_odoo
         .entry_point_mgr
-        .remove_entries_with_path(&mut session.sync_odoo.symbol_table, &path);
+        .remove_entries_with_path(&mut session.sync_odoo.symbol_table, &path, &KeyRemovalToken::for_tests());
 
     assert!(
         !session.sync_odoo.entry_point_mgr.custom_entry_points().contains(&entry_key),

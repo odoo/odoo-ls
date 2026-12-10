@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::path::Path;
 
 use lsp_types::{Location, PartialResultParams, Position, WorkDoneProgressParams};
@@ -290,7 +291,7 @@ fn get_references(session: &mut SessionInfo, path: &str, position: Position)-> V
         work_done_progress_params: WorkDoneProgressParams::default(),
         partial_result_params: PartialResultParams::default(),
     };
-    let references = odoo_ls_server::core::odoo::Odoo::handle_references(session, references_params);
+    let references = odoo_ls_server::core::odoo::Odoo::handle_references(session, references_params, &KeyRemovalToken::for_tests());
     assert!(references.is_ok(), "Expected Some result from handle_references, got Err");
     let references = references.unwrap();
     assert!(references.is_some(), "Expected Some result from handle_references, got None for {}:{}-{}", path, position.line, position.character);

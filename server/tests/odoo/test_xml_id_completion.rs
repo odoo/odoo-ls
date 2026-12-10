@@ -3,7 +3,7 @@ use std::path::Path;
 use lsp_types::CompletionResponse;
 use odoo_ls_server::core::odoo::SyncOdoo;
 use odoo_ls_server::features::completion::CompletionFeature;
-use odoo_ls_server::threads::SessionInfo;
+use odoo_ls_server::threads::{KeyRemovalToken, SessionInfo};
 use odoo_ls_server::utils::PathSanitizer;
 
 use crate::common::position_after;
@@ -11,7 +11,7 @@ use crate::common::position_after;
 /// Labels offered right after the single occurrence of `needle`, sorted by their sort text.
 fn labels_after(session: &mut SessionInfo, path: &str, content: &str, needle: &str) -> Vec<String> {
     let file_info = session.file_mgr().get_file_info(path).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, Path::new(path)).expect("probe file symbol");
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, Path::new(path), &KeyRemovalToken::for_tests()).expect("probe file symbol");
     let position = position_after(content, needle);
     let items = match CompletionFeature::autocomplete(session, file_symbol, file_info, None, position.line, position.character) {
         Some(CompletionResponse::Array(items)) => items,

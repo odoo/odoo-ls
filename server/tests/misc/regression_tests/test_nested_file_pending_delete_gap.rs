@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -22,8 +23,8 @@ pub fn test_nested_bare_dir_file_is_kept_on_close_even_though_not_flagged_in_wor
     let point_content = std::fs::read_to_string(&point_path).unwrap();
     let point_uri = FileMgr::pathname2uri(&point_path);
 
-    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &pkg_dir, &pkg_init);
-    BuildScheduler::process_rebuilds(&mut session, false);
+    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &pkg_dir, &pkg_init, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
 
     let point_syms = session.sync_odoo.get_symbol(&pkg_dir, (&["models", "point"], &[]), u32::MAX);
     assert_eq!(point_syms.len(), 1, "expected exactly one symbol for pkg.models.point");
@@ -38,12 +39,12 @@ pub fn test_nested_bare_dir_file_is_kept_on_close_even_though_not_flagged_in_wor
             version: 1,
             text: point_content,
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
 
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: point_uri },
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         session.file_mgr().get_file_info(&point_path).is_some(),
