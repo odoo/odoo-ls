@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Usage: check_key_removal_token.py [BASE] (default HEAD^1: the base side of the PR merge commit)
 
-Fails if a function signature or struct of server/src has a KeyRemovalToken in HEAD, but not in BASE.
+Fails if, in server/src:
+- a function has a KeyRemovalToken in its signature in HEAD, but not in BASE (to review)
+- a struct holds a KeyRemovalToken in HEAD (never allowed)
 """
 
 import re
@@ -15,11 +17,17 @@ TOKEN = "KeyRemovalToken"
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 ITEM = re.compile(r"\b(fn|struct)\s+(\w+)")
 STRUCT_BODY = re.compile(r"[{(;]")
-VERB = {"fn": "takes", "struct": "holds"}
 
 
-def run(*cmd):
-    return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True, cwd=ROOT).stdout
+def run(*cmd, ok=(0,)):
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, cwd=ROOT)
+    if result.returncode not in ok:
+        raise subprocess.CalledProcessError(result.returncode, cmd)
+    return result.stdout
+
+
+def show(rev, path):
+    return run("git", "show", f"{rev}:{path}")
 
 
 def signature_end(code, start):
@@ -70,19 +78,32 @@ def changed_files(base):
             yield (None if status == "A" else paths[0]), paths[-1]
 
 
+def new_token_functions(base):
+    for old, new in changed_files(base):
+        before = Counter(name for kind, name, _ in token_items(show(base, old)) if kind == "fn") if old else Counter()
+        after = [(name, line) for kind, name, line in token_items(show("HEAD", new)) if kind == "fn"]
+        after_count = Counter(name for name, _ in after)
+        for name, line in after:
+            if after_count[name] > before[name]:
+                yield new, line, (f"`{name}` now takes a {TOKEN}: make sure that no build can reach it "
+                                  f"(see {TOKEN} in server/src/threads.rs)")
+
+
+def token_structs():
+    for match in run("git", "grep", "-l", TOKEN, "HEAD", "--", "server/src", ok=(0, 1)).splitlines():
+        path = match.removeprefix("HEAD:")
+        if path.endswith(".rs"):
+            for kind, name, line in token_items(show("HEAD", path)):
+                if kind == "struct":
+                    yield path, line, f"`{name}` holds a {TOKEN}: a struct must never hold one"
+
+
 def main():
     base = run("git", "merge-base", sys.argv[1] if len(sys.argv) > 1 else "HEAD^1", "HEAD").strip()
-    found = 0
-    for old, new in changed_files(base):
-        before = Counter((kind, name) for kind, name, _ in token_items(run("git", "show", f"{base}:{old}"))) if old else Counter()
-        after = token_items(run("git", "show", f"HEAD:{new}"))
-        after_count = Counter((kind, name) for kind, name, _ in after)
-        for kind, name, line in after:
-            if after_count[kind, name] > before[kind, name]:
-                print(f"::error file={new},line={line},title={TOKEN}::`{name}` now {VERB[kind]} a {TOKEN}: "
-                      f"make sure that no build can reach it (see {TOKEN} in server/src/threads.rs)")
-                found += 1
-    sys.exit(1 if found else 0)
+    errors = [*new_token_functions(base), *token_structs()]
+    for path, line, message in errors:
+        print(f"::error file={path},line={line},title={TOKEN}::{message}")
+    sys.exit(1 if errors else 0)
 
 
 if __name__ == "__main__":
