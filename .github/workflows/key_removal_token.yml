@@ -1,4 +1,4 @@
-name: KeyRemovalToken
+name: Check key removal safety
 
 on:
   pull_request:
@@ -16,5 +16,5 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Check new functions taking a KeyRemovalToken
+      - name: Check new functions and structs with a KeyRemovalToken
         run: python3 scripts/check_key_removal_token.py
