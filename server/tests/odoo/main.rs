@@ -20,6 +20,7 @@ mod test_semantic_tokens;
 mod test_start_server;
 mod test_xml_fields;
 mod test_xml_id_completion;
+mod test_xml_subview_model;
 
 use crate::{
     common::{build_once_run_isolated, setup_server},
@@ -57,6 +58,7 @@ use crate::{
     test_ls::test_structure,
     test_xml_fields::{test_xml_fields_def_hover_completion, test_xml_fields_diagnostics},
     test_xml_id_completion::test_xml_id_completion,
+    test_xml_subview_model::test_xml_subview_model,
     test_references::test_references,
     test_semantic_tokens::test_semantic_tokens_python,
 };
@@ -124,6 +126,7 @@ fn test_xml() {
         // xml fields
         &test_xml_fields_diagnostics,
         &test_xml_fields_def_hover_completion,
+        &test_xml_subview_model,
     ]);
 }
     

@@ -3,7 +3,7 @@ use crate::{
     core::symbols::{
         SymbolTable, VariableSymbol,
         storage::xml::xml_field_symbol::XmlFieldName,
-        symbol_keys::{ModuleKey, SymbolKey},
+        symbol_keys::{ModelSymbolKey, ModuleKey, SymbolKey},
     },
     threads::SessionInfo,
 };
@@ -38,49 +38,54 @@ impl DeepFieldEvalWalker {
             Some(field_symbols) => field_symbols,
             None => return Some(self.base_object), // First iteration, use the initial base object
         };
-        for field_symbol_key in field_symbols.iter() {
-            let model_symbols = match field_symbol_key {
-                SymbolKey::XmlRecord(key) => {
-                    let Some(ttype) =
-                        session.st()[*key].get_field_text(XmlFieldName::Type, session.st())
-                    else {
-                        continue;
-                    };
-                    if !["many2one", "many2many", "one2many"].contains(&ttype.as_str()) {
-                        continue;
-                    }
-                    let Some(relation) =
-                        session.st()[*key].get_field_text(XmlFieldName::Relation, session.st())
-                    else {
-                        continue;
-                    };
-                    let Some(related_models) = session.model_mgr().get_model(&relation)
-                    else {
-                        continue;
-                    };
-                    related_models
-                        .get_main_symbols(session, self.from_module)
-                        .collect::<Vec<_>>()
-                }
-                SymbolKey::Variable(v) => {
-                    if SymbolTable::is_specific_field(
-                        session,
-                        *field_symbol_key,
-                        &["Many2one", "One2many", "Many2many"],
-                    ) {
-                        VariableSymbol::get_relational_model(*v, session, self.from_module)
-                    } else {
-                        vec![]
-                    }
-                }
-                _ => vec![],
-            };
+        for &field_symbol_key in field_symbols.iter() {
+            let model_symbols = Self::comodel_symbols(session, field_symbol_key, self.from_module);
             //only handle it if there is only one main symbol for this model
             if model_symbols.len() == 1 {
                 return Some(model_symbols[0].into()); // TODO; handle multuple values
             }
         }
         None
+    }
+
+    /// Main symbols of the comodel of a relational field, empty for any other symbol.
+    pub fn comodel_symbols(
+        session: &mut SessionInfo,
+        field: SymbolKey,
+        from_module: Option<ModuleKey>,
+    ) -> Vec<ModelSymbolKey> {
+        match field {
+            SymbolKey::XmlRecord(key) => {
+                let Some(ttype) = session.st()[key].get_field_text(XmlFieldName::Type, session.st())
+                else {
+                    return vec![];
+                };
+                if !["many2one", "many2many", "one2many"].contains(&ttype.as_str()) {
+                    return vec![];
+                }
+                let Some(relation) =
+                    session.st()[key].get_field_text(XmlFieldName::Relation, session.st())
+                else {
+                    return vec![];
+                };
+                let Some(related_models) = session.model_mgr().get_model(&relation) else {
+                    return vec![];
+                };
+                related_models.get_main_symbols(session, from_module).collect()
+            }
+            SymbolKey::Variable(v) => {
+                if SymbolTable::is_specific_field(
+                    session,
+                    field,
+                    &["Many2one", "One2many", "Many2many"],
+                ) {
+                    VariableSymbol::get_relational_model(v, session, from_module)
+                } else {
+                    vec![]
+                }
+            }
+            _ => vec![],
+        }
     }
 
     /// Returns true if any field symbol from the previous get_model_fields call is relational.

@@ -40,7 +40,7 @@ impl XmlAstReferenceVisitor {
                 "record" => {
                     XmlAstReferenceVisitor::visit_record(session, node, from_module, scope, results, target);
                 }
-                "field" => {
+                "field" | "groupby" => {
                     XmlAstReferenceVisitor::visit_field(session, node, from_module, scope, results, target);
                 },
                 "menuitem" => {
@@ -74,14 +74,14 @@ impl XmlAstReferenceVisitor {
         {
             for attr in node.attributes() {
                 if attr.name() != "name" { continue; }
-                let Some(record_model) = scope.record_model.filter(|m| !m.is_empty()) else { continue; };
+                let Some(record_model) = scope.record_model else { continue; };
                 for &target_fn in targets.iter() {
                     let SymbolKey::Function(target_fn) = target_fn else { continue; };
                     if session.st()[target_fn].name != attr.value() { continue; }
                     let target_class = session.st().get_in_parents(target_fn.into(), &[SymType::CLASS], true);
                     let Some(SymbolKey::Class(target_class)) = target_class else { continue; };
                     let Some(target_model) = session.st()[target_class]._model.as_ref() else { continue; };
-                    if target_model.name == *record_model {
+                    if target_model.name == *session.model_mgr()[record_model].name() {
                         results.push(attr.range_value());
                         break;
                     }
@@ -96,7 +96,7 @@ impl XmlAstReferenceVisitor {
     fn visit_record<'a>(session: &mut SessionInfo<'_>, node: &Node<'a, '_>, from_module: Option<ModuleKey>, mut scope: XmlScope<'a>, results: &mut Vec<Range<usize>>, target: &ReferenceTarget) {
         for attr in node.attributes() {
             if attr.name() == "model" {
-                scope.record_model = Some(attr.value());
+                scope.record_model = session.model_mgr().get_model_key(attr.value());
                 match target {
                     ReferenceTarget::String(s) => {
                         if attr.value() == s {
@@ -115,7 +115,7 @@ impl XmlAstReferenceVisitor {
                     results.push(attr.range_value());
                 }
         }
-        if scope.record_model == Some("ir.ui.view") {
+        if node.attribute("model") == Some("ir.ui.view") {
             scope.view_target_model = XmlAstUtils::view_target_model(node);
         }
         for child in node.children() {
@@ -129,7 +129,7 @@ impl XmlAstReferenceVisitor {
             if attr.name() == "name" {
                 child_scope.field_name = Some(attr.value());
                 let ReferenceTarget::Symbols(targets) = target else {continue;};
-                let Some(model_name) = scope.record_model.filter(|m| !m.is_empty()) else {continue;};
+                let Some(record_model) = scope.record_model else {continue;};
                 for &target in targets.iter() {
                     let SymbolKey::Variable(target) = target else {continue;};
                     if !SymbolTable::is_field(session, target.into()) {continue;}
@@ -138,7 +138,7 @@ impl XmlAstReferenceVisitor {
                     let field_model = session.st().get_in_parents(target.into(), &[SymType::CLASS], true);
                     let Some(SymbolKey::Class(field_model)) = field_model else {continue;};
                     let Some(model) = session.st()[field_model]._model.as_ref() else {continue;};
-                    if model.name == *model_name {
+                    if model.name == *session.model_mgr()[record_model].name() {
                         results.push(attr.range_value());
                         break;
                     }
@@ -148,14 +148,7 @@ impl XmlAstReferenceVisitor {
                     results.push(attr.range_value());
                 }
         }
-        // Inside a view's `<field name="arch">`, sub-elements resolve against the
-        // view's target model (captured at the ir.ui.view record), not the
-        // surrounding ir.ui.view itself.
-        if node.attribute("name") == Some("arch")
-            && let Some(target) = scope.view_target_model
-        {
-            child_scope.record_model = Some(target);
-        }
+        child_scope.record_model = XmlAstUtils::child_model(session, node, scope, from_module, false);
         for child in node.children() {
             XmlAstReferenceVisitor::visit_node(session, &child, from_module, child_scope, results, target);
         }
@@ -163,7 +156,7 @@ impl XmlAstReferenceVisitor {
 
     fn visit_text(session: &mut SessionInfo, node: &Node, _from_module: Option<ModuleKey>, scope: XmlScope, results: &mut Vec<Range<usize>>, target: &ReferenceTarget) {
         let (Some(_model), Some(field)) = (
-            scope.record_model.filter(|m| !m.is_empty()),
+            scope.record_model,
             scope.field_name.filter(|f| !f.is_empty()),
         ) else {
             return;

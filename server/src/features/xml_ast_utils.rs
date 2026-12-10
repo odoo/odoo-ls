@@ -1,12 +1,13 @@
 use crate::{
     core::{
-        model::ModelClassesWalker,
+        evaluation_utils::DeepFieldEvalWalker,
+        model::{ModelClassesWalker, ModelKey},
         odoo::SyncOdoo,
         symbols::{
             ModuleSymbol,
             storage::SymbolTable,
             storage::xml::xml_field_symbol::XmlFieldName,
-            symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, XmlId},
+            symbol_keys::{ModelSymbolKey, ModuleKey, SourceFileKey, SymbolKey, XmlId},
         },
     },
     threads::SessionInfo, utils::range_to_text_range,
@@ -14,13 +15,14 @@ use crate::{
 use roxmltree::{Attribute, Node};
 use std::ops::Range;
 
-/// Inherited state threaded top-down through the XML walk (replacing a
-/// string-keyed context map). Both fields borrow the parsed document, so the
-/// scope is `Copy` and each visitor just hands a tweaked copy to its children.
+/// A `<field>`'s inline view tags, per `ir.ui.view._postprocess_tag_field` (`tree` up to 17.0).
+const SUBVIEW_TAGS: [&str; 6] = ["form", "list", "tree", "graph", "kanban", "calendar"];
+
+/// State threaded top-down through the XML walk, each child getting a tweaked copy.
 #[derive(Clone, Copy, Default)]
 pub struct XmlScope<'a> {
-    /// Model the surrounding `<record>`/arch subtree resolves fields against.
-    pub record_model: Option<&'a str>,
+    /// Model the surrounding `<record>`, arch or subview subtree resolves fields against.
+    pub record_model: Option<ModelKey>,
     /// `name` of the enclosing `<field>` (drives `<field name="model">` text).
     pub field_name: Option<&'a str>,
     /// For an `ir.ui.view` record, the model its arch targets (captured from the
@@ -51,7 +53,7 @@ impl XmlAstUtils {
                 "record" => {
                     XmlAstUtils::visit_record(session, node, offset, from_module, scope, results, on_dep_only);
                 }
-                "field" => {
+                "field" | "groupby" => {
                     XmlAstUtils::visit_field(session, node, offset, from_module, scope, results, on_dep_only);
                 },
                 "menuitem" => {
@@ -81,9 +83,9 @@ impl XmlAstUtils {
         let attr_at_offset = node.attributes().find(|attr| attr.range_value().start <= offset && attr.range_value().end >= offset);
         if let Some(attr) = attr_at_offset {
             if attr.name() == "name" && !is_action_type
-                && let Some(model_name) = scope.record_model.filter(|m| !m.is_empty())
+                && let Some(model) = scope.record_model
             {
-                let found = XmlAstUtils::resolve_member_on_model(session, model_name, attr.value(), from_module, on_dep_only);
+                let found = XmlAstUtils::resolve_member_on_model(session, model, attr.value(), from_module, on_dep_only);
                 if !found.is_empty() {
                     results.0.extend(found);
                     results.1 = Some(attr.range_value());
@@ -100,14 +102,13 @@ impl XmlAstUtils {
         }
     }
 
-    /// Find a member named `name` on every class registered for `model_name`,
+    /// Find a member named `name` on every class registered for `model`,
     /// honoring `_inherit` chains, then the fields given by `_inherits` if the
     /// model does not have it. Returns the concrete Variable/Function
     /// symbols. Drives goto-def / hover for `<field name="X"/>` and
     /// `<button name="X"/>` resolution.
-    fn resolve_member_on_model(session: &mut SessionInfo, model_name: &str, member_name: &str, from_module: Option<ModuleKey>, on_dep_only: bool) -> Vec<SymbolKey> {
+    fn resolve_member_on_model(session: &mut SessionInfo, model: ModelKey, member_name: &str, from_module: Option<ModuleKey>, on_dep_only: bool) -> Vec<SymbolKey> {
         let mut out = Vec::new();
-        let Some(model) = session.model_mgr().get_model_key(model_name) else { return out };
         let from_module = if on_dep_only { from_module } else { None };
         for xml_record_key in session.model_mgr()[model].get_xml_model_field_symbols(session.st(), from_module) {
             let field_name = session.st()[xml_record_key].get_field_text(XmlFieldName::Name, session.st());
@@ -137,9 +138,9 @@ impl XmlAstUtils {
     fn visit_record<'a>(session: &mut SessionInfo<'_>, node: &Node<'a, '_>, offset: usize, from_module: Option<ModuleKey>, mut scope: XmlScope<'a>, results: &mut (Vec<SymbolKey>, Option<Range<usize>>), on_dep_only: bool) {
         for attr in node.attributes() {
             if attr.name() == "model" {
-                scope.record_model = Some(attr.value());
+                scope.record_model = session.model_mgr().get_model_key(attr.value());
                 if attr.range_value().start <= offset && attr.range_value().end >= offset
-                    && let Some(model) = session.model_mgr().get_model_key(attr.value())
+                    && let Some(model) = scope.record_model
                 {
                     let from_module = match on_dep_only {
                         true => from_module,
@@ -157,7 +158,7 @@ impl XmlAstUtils {
                 results.1 = Some(attr.range_value());
             }
         }
-        if scope.record_model == Some("ir.ui.view") {
+        if node.attribute("model") == Some("ir.ui.view") {
             scope.view_target_model = XmlAstUtils::view_target_model(node);
         }
         for child in node.children() {
@@ -171,9 +172,9 @@ impl XmlAstUtils {
             if attr.name() == "name" {
                 child_scope.field_name = Some(attr.value());
                 if attr.range_value().start <= offset && attr.range_value().end >= offset
-                    && let Some(model_name) = scope.record_model.filter(|m| !m.is_empty())
+                    && let Some(model) = scope.record_model
                 {
-                    let found = XmlAstUtils::resolve_member_on_model(session, model_name, attr.value(), from_module, on_dep_only);
+                    let found = XmlAstUtils::resolve_member_on_model(session, model, attr.value(), from_module, on_dep_only);
                     if !found.is_empty() {
                         results.0.extend(found);
                         results.1 = Some(attr.range_value());
@@ -185,23 +186,51 @@ impl XmlAstUtils {
                     results.1 = Some(attr.range_value());
                 }
         }
-        // Inside a view's `<field name="arch">`, sub-elements resolve against the
-        // view's target model (captured at the ir.ui.view record), not the
-        // surrounding ir.ui.view itself.
-        if node.attribute("name") == Some("arch")
-            && let Some(target) = scope.view_target_model
-        {
-            child_scope.record_model = Some(target);
-        }
+        child_scope.record_model = XmlAstUtils::child_model(session, node, scope, from_module, on_dep_only);
         for child in node.children() {
             XmlAstUtils::visit_node(session, &child, offset, from_module, child_scope, results, on_dep_only);
         }
     }
 
+    /// Model the children of a `<field>` or `<groupby>` resolve against.
+    pub fn child_model(session: &mut SessionInfo, node: &Node, scope: XmlScope, from_module: Option<ModuleKey>, on_dep_only: bool) -> Option<ModelKey> {
+        let Some(field_name) = node.attribute("name") else { return scope.record_model };
+        let is_field = node.tag_name().name() == "field";
+        // inside a view's `arch`, sub-elements resolve against the view's target model
+        if is_field && field_name == "arch" {
+            return match scope.view_target_model {
+                Some(target) => session.model_mgr().get_model_key(target),
+                None => scope.record_model,
+            };
+        }
+        if is_field && !node.children().any(|child| SUBVIEW_TAGS.contains(&child.tag_name().name())) {
+            return scope.record_model;
+        }
+        XmlAstUtils::comodel(session, scope.record_model?, field_name, from_module, on_dep_only)
+    }
+
+    /// Comodel of the relational field `field_name` of `model`.
+    fn comodel(session: &mut SessionInfo, model: ModelKey, field_name: &str, from_module: Option<ModuleKey>, on_dep_only: bool) -> Option<ModelKey> {
+        let visible_from = if on_dep_only { from_module } else { None };
+        for field in XmlAstUtils::resolve_member_on_model(session, model, field_name, from_module, on_dep_only) {
+            for model_symbol in DeepFieldEvalWalker::comodel_symbols(session, field, visible_from) {
+                let comodel = match model_symbol {
+                    ModelSymbolKey::Class(class) => session.st()[class]._model.as_ref()
+                        .and_then(|model_data| session.model_mgr().get_model_key(&model_data.name)),
+                    ModelSymbolKey::XmlRecord(record) => SymbolTable::get_xml_defined_model(session, record),
+                };
+                if comodel.is_some() {
+                    return comodel;
+                }
+            }
+        }
+        None
+    }
+
     fn visit_text(session: &mut SessionInfo, node: &Node, offset: usize, from_module: Option<ModuleKey>, scope: XmlScope, results: &mut (Vec<SymbolKey>, Option<Range<usize>>), on_dep_only: bool) {
         if node.range().start <= offset && node.range().end >= offset {
             let (Some(_model), Some(field)) = (
-                scope.record_model.filter(|m| !m.is_empty()),
+                scope.record_model,
                 scope.field_name.filter(|f| !f.is_empty()),
             ) else {
                 return;
