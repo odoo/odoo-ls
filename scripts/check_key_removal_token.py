@@ -4,6 +4,7 @@
 Fails if, in server/src:
 - a function has a KeyRemovalToken in its signature in HEAD, but not in BASE (to review)
 - a struct holds a KeyRemovalToken in HEAD (never allowed)
+- SessionInfo::for_cli is used in HEAD outside cli_backend.rs, except for its definition in threads.rs (never allowed)
 """
 
 import re
@@ -17,6 +18,9 @@ TOKEN = "KeyRemovalToken"
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 ITEM = re.compile(r"\b(fn|struct)\s+(\w+)")
 STRUCT_BODY = re.compile(r"[{(;]")
+FOR_CLI = re.compile(r"(\bfn\s+)?\bfor_cli\b")
+CLI_FILE = "server/src/cli_backend.rs"
+THREADS_FILE = "server/src/threads.rs"
 
 
 def run(*cmd, ok=(0,)):
@@ -58,15 +62,30 @@ def struct_body(code, start):
     return code[body.start():]
 
 
+def blank_comments(source):
+    # blanked, not removed, to keep the line numbers
+    return COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), source)
+
+
+def line_of(code, index):
+    return code.count("\n", 0, index) + 1
+
+
+def files_naming(word):
+    for match in run("git", "grep", "-l", "-w", word, "HEAD", "--", "server/src", ok=(0, 1)).splitlines():
+        path = match.removeprefix("HEAD:")
+        if path.endswith(".rs"):
+            yield path
+
+
 def token_items(source):
-    # comments are blanked, not removed, to keep the line numbers
-    code = COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), source)
+    code = blank_comments(source)
     found = []
     for m in ITEM.finditer(code):
         kind, name = m[1], m[2]
         text = code[m.end():signature_end(code, m.end())] if kind == "fn" else struct_body(code, m.end())
         if TOKEN in text:
-            found.append((kind, name, code.count("\n", 0, m.start()) + 1))
+            found.append((kind, name, line_of(code, m.start())))
     return found
 
 
@@ -90,17 +109,25 @@ def new_token_functions(base):
 
 
 def token_structs():
-    for match in run("git", "grep", "-l", TOKEN, "HEAD", "--", "server/src", ok=(0, 1)).splitlines():
-        path = match.removeprefix("HEAD:")
-        if path.endswith(".rs"):
-            for kind, name, line in token_items(show("HEAD", path)):
-                if kind == "struct":
-                    yield path, line, f"`{name}` holds a {TOKEN}: a struct must never hold one"
+    for path in files_naming(TOKEN):
+        for kind, name, line in token_items(show("HEAD", path)):
+            if kind == "struct":
+                yield path, line, f"`{name}` holds a {TOKEN}: a struct must never hold one"
+
+
+def for_cli_uses():
+    for path in files_naming("for_cli"):
+        if path == CLI_FILE:
+            continue
+        code = blank_comments(show("HEAD", path))
+        for m in FOR_CLI.finditer(code):
+            if not (m[1] and path == THREADS_FILE):
+                yield path, line_of(code, m.start()), f"`for_cli` must only be used in {CLI_FILE}"
 
 
 def main():
     base = run("git", "merge-base", sys.argv[1] if len(sys.argv) > 1 else "HEAD^1", "HEAD").strip()
-    errors = [*new_token_functions(base), *token_structs()]
+    errors = [*new_token_functions(base), *token_structs(), *for_cli_uses()]
     for path, line, message in errors:
         print(f"::error file={path},line={line},title={TOKEN}::{message}")
     sys.exit(1 if errors else 0)

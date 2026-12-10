@@ -16,5 +16,5 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Check functions and structs with a KeyRemovalToken
+      - name: Check KeyRemovalToken and for_cli uses
         run: python3 scripts/check_key_removal_token.py
