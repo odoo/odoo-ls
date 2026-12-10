@@ -1322,6 +1322,7 @@ pub fn test_hover_on_name_strings(mut session: SessionInfo) {
         .join("module_semantic_tokens");
     let main = Fixture::open(&mut session, &addon.join("models").join("sem_tokens_main.py").sanitize());
     let manifest = Fixture::open(&mut session, &addon.join("__manifest__.py").sanitize());
+    let lookup = Fixture::open(&mut session, &addon.join("models").join("sem_tokens_name_lookup.py").sanitize());
     let mut failures = vec![];
     let model_hover = "Model in module_semantic_tokens: SemTokensOther  \n***  \ninherited in module_semantic_tokens  \\\n";
     let str_hover = "```python  \\\n(class) str  \n```";
@@ -1338,6 +1339,10 @@ pub fn test_hover_on_name_strings(mut session: SessionInfo) {
         ("other string in a manifest", &manifest, "'license': 'LGPL-3'", "LGPL-3", str_hover),
         ("unknown XML id", &main, "no_such_record')", "no_such_record", str_hover),
         ("XML id of a menu item", &main, "sem_token_menu')", "sem_token_menu", str_hover),
+        ("model name as a domain value", &lookup, "[('name', '=', 'sem.tokens.other')]", "sem.tokens.other", model_hover),
+        ("model name as a related field path", &lookup, "related='sem.tokens.other'", "sem.tokens.other", str_hover),
+        ("model name as a compute method", &lookup, "compute='sem.tokens.other'", "sem.tokens.other", str_hover),
+        ("model name in `api.depends`", &lookup, "@api.depends('sem.tokens.other')", "sem.tokens.other", str_hover),
     ];
     for (case, fixture, anchor, string, expected) in cases {
         catch(&mut failures, case, || {
