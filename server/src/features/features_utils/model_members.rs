@@ -1,5 +1,6 @@
 //! Utilities for working with Odoo model members, such as finding fields and methods of a model and the model itself.
 
+use crate::core::symbols::symbol_table_impl::MemberFlag;
 use crate::constants::SymType;
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::symbol_keys::{ModelSymbolKey, ModuleKey, SymbolKey};
@@ -26,11 +27,7 @@ pub(super) fn find_fields(
         model.into(),
         name,
         from_module,
-        false,
-        true,
-        false,
-        true,
-        false,
+        MemberFlag::OnlyFields | MemberFlag::All,
     )
     .0
 }
@@ -47,11 +44,7 @@ pub(super) fn find_methods(
         model.into(),
         name,
         from_module,
-        false,
-        false,
-        true,
-        true,
-        false,
+        MemberFlag::OnlyMethods | MemberFlag::All,
     )
     .0
 }

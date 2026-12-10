@@ -102,7 +102,7 @@ impl<K: Eq + Hash + Copy, V> WeakMap<K, V> {
     }
 
     /// iterate over entries of valid keys. Invalid keys are skipped, not removed: see [`WeakMap::clear_invalid`]
-    pub fn iter_valid<'a>(&'a self, table: &'a impl KeyValidator<K>) -> impl Iterator<Item = (K, &'a V)> {
+    pub fn iter_valid(&self, table: &impl KeyValidator<K>) -> impl Iterator<Item = (K, &V)> {
         self.map.iter()
             .filter(|(k, _)| table.is_key_valid(**k))
             .map(|(k, v)| (*k, v))
@@ -112,5 +112,12 @@ impl<K: Eq + Hash + Copy, V> WeakMap<K, V> {
     pub fn iter_valid_values(&mut self, table: &impl KeyValidator<K>) -> impl Iterator<Item = &V> {
         self.map.retain(|k, _| table.is_key_valid(*k));
         self.map.values()
+    }
+
+    /// iterate over valid keys. Invalid keys are skipped, not removed: see [`WeakMap::clear_invalid`]
+    pub fn iter_valid_keys(&self, table: &impl KeyValidator<K>) -> impl Iterator<Item = K> {
+        self.map.iter()
+            .filter(|(k, _)| table.is_key_valid(**k))
+            .map(|(k, _)| *k)
     }
 }

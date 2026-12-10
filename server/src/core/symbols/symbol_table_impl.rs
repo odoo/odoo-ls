@@ -56,7 +56,7 @@ struct MemberSearch {
 }
 
 /// Key of a search in [`MemberCache`]: (target, from_module, flags)
-type MemberSearchKey = (SymbolKey, Option<ModuleKey>, u8);
+type MemberSearchKey = (SymbolKey, Option<ModuleKey>, MemberFlag);
 /// Result of [`SymbolTable::get_member_symbol`]: (symbols, diagnostics)
 type MemberSearchResult = (Vec<SymbolKey>, Vec<Diag>);
 
@@ -113,6 +113,23 @@ impl MemberCache {
         static GENERATION: AtomicU64 = AtomicU64::new(1);
         GENERATION.fetch_add(1, Ordering::Relaxed)
     }
+}
+
+bitflags::bitflags! {
+/// Options of [`SymbolTable::get_member_symbol`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MemberFlag: u8 {
+    /// Do not search in the other classes of the model
+    const PreventComodel = 0b00000001;
+    /// Only return fields
+    const OnlyFields = 0b00000010;
+    /// Only return methods
+    const OnlyMethods = 0b00000100;
+    /// Return all the found symbols instead of the first one
+    const All = 0b00001000;
+    /// Skip the members of the target itself (`super()` call): only search in its bases
+    const IsSuper = 0b00010000;
+}
 }
 
 impl SymbolTable {
@@ -1330,7 +1347,7 @@ impl SymbolTable {
             return res;
         }
 
-        let get_method = Self::get_member_symbol(session, class_key.into(), "__get__", None, true, false, false, true, false).0.first().copied();
+        let get_method = Self::get_member_symbol(session, class_key.into(), "__get__", None, MemberFlag::PreventComodel | MemberFlag::All).0.first().copied();
         let Some(SymbolKey::Function(get_method)) = get_method else {
             return res;
         };
@@ -2042,24 +2059,19 @@ impl SymbolTable {
         target: SymbolKey,
         name: &str,
         from_module: Option<ModuleKey>,
-        prevent_comodel: bool,
-        only_fields: bool,
-        only_methods: bool,
-        all: bool,
-        is_super: bool
+        flags: MemberFlag,
     ) -> (Vec<SymbolKey>, Vec<Diag>) {
-        let flags = prevent_comodel as u8 | (only_fields as u8) << 1 | (only_methods as u8) << 2 | (all as u8) << 3 | (is_super as u8) << 4;
         let cache_key = (target, from_module, flags);
         // the diagnostics depend on the noqa of the searching scope (see `create_diag`), that is not part of the
         // cache key: only the searches without noqa use the cache
         let Some(cache) = session.sync_odoo.member_cache.as_ref().filter(|_| session.current_noqa == NoqaInfo::None) else {
-            return Self::get_member_symbol_uncached(session, target, name, from_module, prevent_comodel, only_fields, only_methods, all, is_super);
+            return Self::get_member_symbol_uncached(session, target, name, from_module, flags);
         };
         if let Some(cached) = cache.results.get(&cache_key).and_then(|by_name| by_name.get(name)) {
             return cached.clone();
         }
         let generation = cache.generation;
-        let result = Self::get_member_symbol_uncached(session, target, name, from_module, prevent_comodel, only_fields, only_methods, all, is_super);
+        let result = Self::get_member_symbol_uncached(session, target, name, from_module, flags);
         // not stored if symbols may have changed during the search (a build suspended or emptied the cache)
         if let Some(cache) = &mut session.sync_odoo.member_cache
             && cache.generation == generation {
@@ -2073,20 +2085,16 @@ impl SymbolTable {
         target: SymbolKey,
         name: &str,
         from_module: Option<ModuleKey>,
-        prevent_comodel: bool,
-        only_fields: bool,
-        only_methods: bool,
-        all: bool,
-        is_super: bool
+        flags: MemberFlag,
     ) -> (Vec<SymbolKey>, Vec<Diag>) {
         let mut search = MemberSearch::default();
-        let (mut result, diagnostics) = Self::get_member_symbol_helper(session, target, name, from_module, prevent_comodel, only_fields, only_methods, all, is_super, &mut search);
+        let (mut result, diagnostics) = Self::get_member_symbol_helper(session, target, name, from_module, flags, &mut search);
         // Every class implicitly inherits from object, but this base is not stored in the bases list
-        if result.is_empty() && !only_fields && matches!(target, SymbolKey::Class(_))
+        if result.is_empty() && !flags.contains(MemberFlag::OnlyFields) && matches!(target, SymbolKey::Class(_))
             && let Some(object) = session.sync_odoo.get_ts_object().upgrade(session.st())
             && object != target {
             result = session.st().get_sub_symbol(object, name, u32::MAX).symbols;
-            if only_methods {
+            if flags.contains(MemberFlag::OnlyMethods) {
                 result.retain(|&x| Self::is_method(session, x));
             }
         }
@@ -2096,7 +2104,7 @@ impl SymbolTable {
                 for symbol in class_ext_symbols {
                     if !result.contains(&symbol) {
                         result.push(symbol);
-                        if !all {
+                        if !flags.contains(MemberFlag::All) {
                             break 'classes;
                         }
                     }
@@ -2111,11 +2119,7 @@ impl SymbolTable {
         target: SymbolKey,
         name: &str,
         from_module: Option<ModuleKey>,
-        prevent_comodel: bool,
-        only_fields: bool,
-        only_methods: bool,
-        all: bool,
-        is_super: bool,
+        flags: MemberFlag,
         search: &mut MemberSearch,
     ) -> (Vec<SymbolKey>, Vec<Diag>) {
         let mut result: Vec<SymbolKey> = vec![];
@@ -2132,7 +2136,7 @@ impl SymbolTable {
         Self::member_symbol_hook(session, target, name, &mut diagnostics);
         let mod_sym = session.st().get_module_symbol(target, name);
         if let Some(mod_sym) = mod_sym
-            && !only_fields
+            && !flags.contains(MemberFlag::OnlyFields)
         {
             let in_deps = match (mod_sym, from_module) {
                 (SymbolKey::Module(member_module), Some(module)) => {
@@ -2141,23 +2145,23 @@ impl SymbolTable {
                 _ => true,
             };
             if in_deps {
-                if all {
+                if flags.contains(MemberFlag::All) {
                     extend_result(vec![mod_sym], &mut result, &mut visited_symbols);
                 } else {
                     return (vec![mod_sym], diagnostics);
                 }
             }
         }
-        if !is_super {
+        if !flags.contains(MemberFlag::IsSuper) {
             let mut content_syms = session.st().get_sub_symbol(target, name, u32::MAX).symbols;
-            if only_fields {
+            if flags.contains(MemberFlag::OnlyFields) {
                 content_syms.retain(|&x| Self::is_field(session, x));
             }
-            if only_methods {
+            if flags.contains(MemberFlag::OnlyMethods) {
                 content_syms.retain(|&x| Self::is_method(session, x));
             }
             if !content_syms.is_empty() {
-                if all {
+                if flags.contains(MemberFlag::All) {
                     extend_result(content_syms, &mut result, &mut visited_symbols);
                 } else {
                     return (content_syms, diagnostics);
@@ -2184,15 +2188,11 @@ impl SymbolTable {
                     base_model,
                     name,
                     from_module,
-                    prevent_comodel,
-                    only_fields,
-                    only_methods,
-                    all,
-                    false,
+                    flags - MemberFlag::IsSuper,
                 );
                 diagnostics.extend(s_diagnostic);
                 if !s.is_empty() {
-                    if all {
+                    if flags.contains(MemberFlag::All) {
                         extend_result(s, &mut result, &mut visited_symbols);
                     } else {
                         return (s, diagnostics);
@@ -2204,7 +2204,7 @@ impl SymbolTable {
             return (result, diagnostics);
         };
         let model_data = &session.st()[c]._model;
-        if model_data.is_some() && !prevent_comodel {
+        if model_data.is_some() && !flags.contains(MemberFlag::PreventComodel) {
             let model = session.model_mgr().get_model_key(&model_data.as_ref().unwrap().name);
             if let Some(model) = model {
                 let mut walker = ModelClassesWalker::new(model);
@@ -2214,11 +2214,12 @@ impl SymbolTable {
                             continue;
                         }
                         search.visited_classes.insert(model_symbol);
+                        let mut class_flags = (flags | MemberFlag::PreventComodel) - MemberFlag::IsSuper;
                         //only fields are visible on inherits, not methods
-                        let only_fields = only_fields || through_inherits;
-                        let (attributs, att_diagnostic) = Self::get_member_symbol_helper(session, model_symbol.into(), name, member_from_module, true, only_fields, only_methods, all, false, search);
+                        class_flags.set(MemberFlag::OnlyFields, flags.contains(MemberFlag::OnlyFields) || through_inherits);
+                        let (attributs, att_diagnostic) = Self::get_member_symbol_helper(session, model_symbol.into(), name, member_from_module, class_flags, search);
                         diagnostics.extend(att_diagnostic);
-                        if all {
+                        if flags.contains(MemberFlag::All) {
                             extend_result(attributs, &mut result, &mut visited_symbols);
                         } else {
                             if !attributs.is_empty() {
@@ -2238,11 +2239,11 @@ impl SymbolTable {
                 }
                 search.visited_classes.insert(base);
                 let mut base_search = MemberSearch { visited_classes: HashSet::default(), ext_symbols: std::mem::take(&mut search.ext_symbols) };
-                let (s, s_diagnostic) = Self::get_member_symbol_helper(session, base.into(), name, from_module, prevent_comodel, only_fields, only_methods, all, false, &mut base_search);
+                let (s, s_diagnostic) = Self::get_member_symbol_helper(session, base.into(), name, from_module, flags - MemberFlag::IsSuper, &mut base_search);
                 search.ext_symbols = base_search.ext_symbols;
-                    diagnostics.extend(s_diagnostic);
+                diagnostics.extend(s_diagnostic);
                 if !s.is_empty() {
-                    if all {
+                    if flags.contains(MemberFlag::All) {
                         extend_result(s, &mut result, &mut visited_symbols);
                     } else {
                         return (s, diagnostics);
@@ -2251,7 +2252,7 @@ impl SymbolTable {
             }
         }
         // Only add ext symbols if result is empty, to not pollute "official" values
-        if !is_super && !only_fields && !only_methods && result.is_empty() {
+        if !flags.intersects(MemberFlag::IsSuper | MemberFlag::OnlyFields | MemberFlag::OnlyMethods) && result.is_empty() {
             let class_ext_symbols: Vec<SymbolKey> = session.st().get_ext_symbol(target, name).into_iter().map(SymbolKey::from).collect();
             if !class_ext_symbols.is_empty() {
                 search.ext_symbols.push(class_ext_symbols);

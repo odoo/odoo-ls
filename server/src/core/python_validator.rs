@@ -8,7 +8,7 @@ use crate::core::entry_point::EntryPointKey;
 use crate::core::evaluation_context::{ContextKey, ContextValue};
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::file_mgr::Ast;
-use crate::core::symbols::symbol_table_impl::MemberCache;
+use crate::core::symbols::symbol_table_impl::{MemberCache, MemberFlag};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::symbol_keys::{ClassKey, ModelSymbolKey, ModuleKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey};
@@ -407,7 +407,7 @@ impl PythonValidator {
                                 self.diagnostics.extend(create_diag(session, DiagnosticCode::OLS03014, &[related_field_name, &model_name], special_arg_range));
                                 break 'related_check;
                             }
-                            let Some(field_type) = SymbolTable::get_member_symbol(session, symbol, "type", None, false, false, false, false, false) .0.first()
+                            let Some(field_type) = SymbolTable::get_member_symbol(session, symbol, "type", None, MemberFlag::empty()) .0.first()
                                 .and_then(|field_type_var| session.st().evaluations(*field_type_var))
                                 .and_then(|evals| evals.first().cloned())
                                 .and_then(|eval| eval.value.clone())
@@ -425,7 +425,7 @@ impl PythonValidator {
                                         return false
                                     };
 
-                                    SymbolTable::get_member_symbol(session, related_field_class_sym, "type", None, false, false, false, false, false)
+                                    SymbolTable::get_member_symbol(session, related_field_class_sym, "type", None, MemberFlag::empty())
                                         .0.first()
                                         .and_then(|field_type_var| session.st().evaluations(*field_type_var))
                                         .and_then(|evals| evals.first().cloned())
@@ -482,11 +482,7 @@ impl PythonValidator {
                         let (symbols, _diagnostics) = SymbolTable::get_member_symbol(session, class.into(),
                             method_name,
                             Some(module),
-                            false,
-                            false,
-                            true,
-                            true,
-                            false
+                            MemberFlag::OnlyMethods | MemberFlag::All
                         );
                         let method_found = !symbols.is_empty();
                         if !method_found{
@@ -511,7 +507,7 @@ impl PythonValidator {
                             .filter_map(|k| k.as_class_key())
                             .collect::<Vec<_>>();
                         let symbols: Vec<_> = main_syms.iter().flat_map(|&main_sym|
-                            SymbolTable::get_member_symbol(session, main_sym.into(), inverse_name, Some(module), false, true, false, true, false).0
+                            SymbolTable::get_member_symbol(session, main_sym.into(), inverse_name, Some(module), MemberFlag::OnlyFields | MemberFlag::All).0
                         ).collect();
                         let valid_xml_field_found = {
                             // Look for XML field that has name, ttype, and relation set
