@@ -39,6 +39,16 @@ impl StringResolution {
     }
 }
 
+/// What a string resolves to in its context.
+pub(super) enum StringResolutionLookup {
+    /// The context says what the string names, e.g. the fields of a domain
+    ResolvedWithValue(StringResolution),
+    /// The context says what the string names, and it names nothing, e.g. a `related` path naming no field
+    ResolvedWithoutValue,
+    /// The context says nothing about the string, e.g. an argument that means nothing special to the callable
+    NotResolved,
+}
+
 /// Which dotted segments of a field path to return: the one under a byte offset
 /// (definition/hover) or every segment (semantic tokens).
 #[derive(Clone, Copy)]
@@ -57,9 +67,10 @@ pub(super) fn find_model(
     session.model_mgr()[model].get_model_symbols(session.st(), from_module).next().is_some().then_some(model)
 }
 
-/// Resolve a model-related string to its symbols. A context that names the string's symbols
-/// decides alone: a model's `_order` names only fields, and a call argument names what its
-/// parameter expects, e.g. fields or a model. Any other string is looked up by name.
+/// Resolve a model-related string to its symbols. A context that says what the string names
+/// resolves it alone, even to nothing: a model's `_order` names fields, and a call argument names
+/// what its parameter expects, e.g. fields or a model. Only a string where a name can appear is
+/// looked up by name (a module, a model or an XML id), e.g. `self.env['res.partner']`.
 /// `SegmentPick::All` returns every dotted segment (tokens) instead of just the one under the
 /// cursor.
 pub fn resolve_string_symbols(
@@ -71,25 +82,36 @@ pub fn resolve_string_symbols(
     pick: SegmentPick,
 ) -> Option<StringResolution> {
     let from_module = session.st().find_module(file_symbol);
-    if let Some(string_ctx) = string_ctx {
-        // Get the scope from an offset inside the string, after the opening quote
-        let offset = string.range.start().to_usize() + 1;
-        let scope = session.st().get_scope_symbol(file_symbol, offset as u32, false);
-        match string_ctx {
-            StringContext::ModelOrder => {
-                if let Some(model_class) = order_model_class(session, scope) {
-                    let fields = find_order_fields(session, model_class.into(), from_module, string, pick);
-                    return StringResolution::from_members(fields);
-                }
+    let by_name = |session: &mut SessionInfo| {
+        find_symbols_by_name(session, file_symbol, file_path, from_module, string.value.to_str())
+    };
+    let Some(string_ctx) = string_ctx else {
+        return by_name(session);
+    };
+    // Get the scope from an offset inside the string, after the opening quote
+    let offset = string.range.start().to_usize() + 1;
+    let scope = session.st().get_scope_symbol(file_symbol, offset as u32, false);
+    match string_ctx {
+        StringContext::ModelOrder => match order_model_class(session, scope) {
+            Some(model_class) => {
+                StringResolution::from_members(find_order_fields(session, model_class.into(), from_module, string, pick))
             },
-            StringContext::CallArgument(call_expr) => {
-                if let Some(resolution) = resolve_call_argument(session, scope, from_module, string, call_expr, pick) {
-                    return Some(resolution);
-                }
-            },
-        }
+            None => by_name(session),
+        },
+        StringContext::CallArgument(call_expr) => match resolve_call_argument(
+            session,
+            file_symbol,
+            scope,
+            from_module,
+            string,
+            call_expr,
+            pick,
+        ) {
+            StringResolutionLookup::ResolvedWithValue(resolution) => Some(resolution),
+            StringResolutionLookup::ResolvedWithoutValue => None,
+            StringResolutionLookup::NotResolved => by_name(session),
+        },
     }
-    find_symbols_by_name(session, file_symbol, file_path, from_module, string.value.to_str())
 }
 
 fn find_symbols_by_name(
@@ -112,10 +134,15 @@ fn find_symbols_by_name(
     if let Some(model) = find_model(session, name, from_module) {
         return Some(StringResolution::Model(model));
     }
+    find_xml_id(session, file_symbol, name)
+}
+
+pub(super) fn find_xml_id(
+    session: &mut SessionInfo,
+    file_symbol: SourceFileKey,
+    name: &str,
+) -> Option<StringResolution> {
     let xml_ids = SyncOdoo::get_xml_ids(session, file_symbol, name, TextRange::default(), &mut vec![]);
     let xml_syms: Vec<_> = xml_ids.iter_valid(session.st()).collect();
-    if !xml_syms.is_empty() {
-        return Some(StringResolution::XmlId(xml_syms));
-    }
-    None
+    (!xml_syms.is_empty()).then_some(StringResolution::XmlId(xml_syms))
 }

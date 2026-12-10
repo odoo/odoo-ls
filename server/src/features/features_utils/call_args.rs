@@ -1,8 +1,9 @@
 use crate::core::symbols::symbol_table_impl::MemberFlag;
+use crate::features::features_utils::string_resolution;
 use itertools::Itertools;
 use ruff_python_ast::{Arguments, Expr, ExprCall, ExprStringLiteral};
 use ruff_text_size::Ranged;
-use crate::core::symbols::symbol_keys::{ModelSymbolKey, ModuleKey, SymbolKey, VariableKey};
+use crate::core::symbols::symbol_keys::{ModelSymbolKey, ModuleKey, SourceFileKey, SymbolKey, VariableKey};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::FunctionSymbol;
 
@@ -15,29 +16,34 @@ use super::api_decorators::{classify_api_decorator, find_decorator_arg_symbols};
 use super::field_params::resolve_field_param;
 use super::field_paths;
 use super::special_args::SpecialArg;
-use super::string_resolution::{SegmentPick, StringResolution};
+use super::string_resolution::{SegmentPick, StringResolution, StringResolutionLookup};
 
-/// Resolve `string` in an argument of `call_expr`, merging the results of all the callables.
+/// Resolve `string` in an argument of `call_expr`, merging what it names for each callable the
+/// argument means something special to, e.g. a domain.
 pub(super) fn resolve_call_argument(
     session: &mut SessionInfo,
+    file_symbol: SourceFileKey,
     scope: SymbolKey,
     from_module: Option<ModuleKey>,
     string: &ExprStringLiteral,
     call_expr: &ExprCall,
     pick: SegmentPick,
-) -> Option<StringResolution> {
-    let argument = find_argument(&call_expr.arguments, string)?;
+) -> StringResolutionLookup {
+    let Some(argument) = find_argument(&call_expr.arguments, string) else {
+        return StringResolutionLookup::NotResolved;
+    };
     let (_, value, keyword_name) = argument;
     if keyword_name
         .is_some_and(|name| !SpecialArg::can_be_special_keyword(session, name, value, string))
     {
-        return None;
+        return StringResolutionLookup::NotResolved;
     }
-    resolve_callables(session, scope, call_expr)
+    let lookups: Vec<StringResolutionLookup> = resolve_callables(session, scope, call_expr)
         .into_iter()
-        .filter_map(|(callable, callable_sym)| {
+        .map(|(callable, callable_sym)| {
             resolve_string_argument(
                 session,
+                file_symbol,
                 scope,
                 from_module,
                 string,
@@ -48,7 +54,18 @@ pub(super) fn resolve_call_argument(
                 pick,
             )
         })
+        .collect();
+    if lookups.iter().all(|lookup| matches!(lookup, StringResolutionLookup::NotResolved)) {
+        return StringResolutionLookup::NotResolved;
+    }
+    lookups
+        .into_iter()
+        .filter_map(|lookup| match lookup {
+            StringResolutionLookup::ResolvedWithValue(resolution) => Some(resolution),
+            _ => None,
+        })
         .reduce(StringResolution::merge)
+        .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue)
 }
 
 /// Find the argument containing `string`.
@@ -121,10 +138,11 @@ fn resolve_callables(
     callables
 }
 
-/// Try to resolve the meaning of the `string` argument in the context of the callable.
-/// e.g. a domain or a field in an Odoo model.
+/// Resolve the `string` argument in the context of the callable, e.g. a domain or a field in an
+/// Odoo model.
 fn resolve_string_argument(
     session: &mut SessionInfo,
+    file_symbol: SourceFileKey,
     scope: SymbolKey,
     from_module: Option<ModuleKey>,
     string: &ExprStringLiteral,
@@ -133,14 +151,15 @@ fn resolve_string_argument(
     callable: &EvaluationSymbolWeak,
     callable_sym: SymbolKey,
     pick: SegmentPick,
-) -> Option<StringResolution> {
+) -> StringResolutionLookup {
     if let SymbolKey::Function(function_key) = callable_sym
         && session.st()[function_key].is_property
     {
-        return None;
+        return StringResolutionLookup::NotResolved;
     }
     if let Some(decorator) = classify_api_decorator(session, callable_sym) {
-        return StringResolution::from_members(find_decorator_arg_symbols(session, scope, from_module, string, decorator, pick));
+        return StringResolution::from_members(find_decorator_arg_symbols(session, scope, from_module, string, decorator, pick))
+            .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue);
     }
 
     let param = find_call_param(
@@ -151,17 +170,30 @@ fn resolve_string_argument(
         call_expr,
         arg_index,
     );
-    match SpecialArg::classify_call_argument(session, callable_sym, param, keyword_name)
-        .filter(|special_arg| special_arg.is_in_value(value, string))?
-    {
+    let Some(special_arg) = SpecialArg::classify_call_argument(session, callable_sym, param, keyword_name)
+        .filter(|special_arg| special_arg.is_in_value(value, string))
+    else {
+        return StringResolutionLookup::NotResolved;
+    };
+    match special_arg {
         SpecialArg::Domain => {
-            let model = model_called_on(session, callable)?;
-            StringResolution::from_members(field_paths::find_nested_fields(session, model, from_module, string, pick))
+            let Some(model) = model_called_on(session, callable) else {
+                return StringResolutionLookup::NotResolved;
+            };
+            let fields = field_paths::find_nested_fields(session, model, from_module, string, pick);
+            // A string naming no field is the value of a leaf, which can name a model,
+            // e.g. `'res.partner'` in `('res_model', '=', 'res.partner')`
+            if fields.is_empty() {
+                return StringResolutionLookup::NotResolved;
+            }
+            StringResolutionLookup::ResolvedWithValue(StringResolution::Members(fields))
         },
         SpecialArg::Field(field_param) => {
             resolve_field_param(session, scope, from_module, string, call_expr, field_param, pick)
+                .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue)
         },
-        SpecialArg::XmlId(_) => None,
+        SpecialArg::XmlId(_) => string_resolution::find_xml_id(session, file_symbol, string.value.to_str())
+            .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue),
     }
 }
 
