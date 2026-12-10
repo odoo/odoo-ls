@@ -24,10 +24,14 @@ pub enum FieldParam {
     ModelMethod,
     /// The default of a Selection field, one of its values, e.g. `default='draft'`
     SelectionDefault,
-    /// The values of a Selection or Reference field: `(key, label)` tuples, e.g.
+    /// The values of a Selection field: `(key, label)` tuples, e.g.
     /// `selection=[('draft', 'Draft')]`, or the name of a method returning them, e.g.
     /// `selection='_get_states'`
     SelectionValues,
+    /// The values of a Reference field: `(model, label)` tuples, e.g.
+    /// `selection=[('res.partner', 'Partner')]`, or the name of a method returning them, e.g.
+    /// `selection='_get_models'`
+    ReferenceSelection,
 }
 
 impl FieldParam {
@@ -41,7 +45,7 @@ impl FieldParam {
                 _ => false,
             },
             // A key, or the name of a method
-            FieldParam::SelectionValues => {
+            FieldParam::SelectionValues | FieldParam::ReferenceSelection => {
                 selection::declared_value(arg_value, string).is_some()
                     || is_value(arg_value, string)
             }
@@ -174,6 +178,13 @@ pub(super) fn resolve_field_param(
             // Not a selection value, check if it is a model method
             None => model_methods_by_name(session, scope, from_module, string)?,
         },
+        FieldParam::ReferenceSelection => match selection::declared_value(arg_value, string) {
+            Some(_) => {
+                return find_model(session, string.value.to_str(), from_module)
+                    .map(StringResolution::Model);
+            }
+            None => model_methods_by_name(session, scope, from_module, string)?,
+        }
     };
     StringResolution::from_members(member_results)
 }

@@ -8,7 +8,8 @@ use crate::threads::SessionInfo;
 
 use super::field_params::FieldParam;
 use FieldParam::{
-    Comodel, Depends, InverseField, ModelMethod, Related, SelectionDefault, SelectionValues,
+    Comodel, Depends, InverseField, ModelMethod, ReferenceSelection, Related, SelectionDefault,
+    SelectionValues,
 };
 use SpecialArg::{Domain, Field, Order, RecordValues, RecordValuesList, XmlId};
 
@@ -37,14 +38,20 @@ impl SpecialArg {
         param: Option<VariableKey>,
         keyword_name: Option<&str>,
     ) -> Option<Self> {
-        // A declared parameter belongs to the function declaring it, e.g. `Many2one.__init__`,
-        // a keyword in `**kwargs` to the callable
+        // A method's declared parameter belongs to the function declaring it, e.g. `BaseModel.search`.
+        // A class constructor's parameter belongs to the constructed class, even when its
+        // `__init__` is inherited. A keyword in `**kwargs` belongs to the callable too.
         let (name, owner) = match param {
             Some(param) => {
                 let FileContentParent::Function(function) = session.st()[param].parent() else {
                     return None;
                 };
-                (session.st()[param].name.as_str(), function.into())
+                let owner = if matches!(callable_sym, SymbolKey::Class(_)) {
+                    callable_sym
+                } else {
+                    function.into()
+                };
+                (session.st()[param].name.as_str(), owner)
             }
             None => (keyword_name?, callable_sym),
         };
@@ -174,11 +181,8 @@ const SPECIAL_PARAMS: &[SpecialParam] = &[
     model_methods(&["update"], "values", RecordValues),
     field_classes(RELATIONAL_FIELDS, "comodel_name", Field(Comodel)),
     field_classes(&["One2many"], "inverse_name", Field(InverseField)),
-    field_classes(
-        &["Selection", "Reference"],
-        "selection",
-        Field(SelectionValues),
-    ),
+    field_classes(&["Selection"], "selection", Field(SelectionValues)),
+    field_classes(&["Reference"], "selection", Field(ReferenceSelection)),
     field_classes(&["Selection"], "selection_add", Field(SelectionValues)),
     field_classes(&["Selection"], "default", Field(SelectionDefault)),
     any_field_class("related", Field(Related)),

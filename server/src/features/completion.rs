@@ -787,8 +787,10 @@ fn expected_type_of(
             selection::call_values(session, &expr_call.arguments, scope),
         )),
         // The name of a method, not the keys of a list: they are declared, not auto-completed
-        SpecialArg::Field(FieldParam::SelectionValues) => {
-            arg_value.is_string_literal_expr().then_some(ExpectedType::METHOD_NAME)
+        SpecialArg::Field(FieldParam::SelectionValues | FieldParam::ReferenceSelection) => {
+            arg_value
+                .is_string_literal_expr()
+                .then_some(ExpectedType::METHOD_NAME)
         }
         SpecialArg::RecordValuesList => model.map(ExpectedType::RECORD_VALUES_LIST),
         SpecialArg::RecordValues => model.map(ExpectedType::RECORD_VALUES),
