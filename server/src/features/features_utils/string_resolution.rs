@@ -1,19 +1,20 @@
 use itertools::Itertools;
 use ruff_python_ast::ExprStringLiteral;
 use ruff_text_size::TextRange;
+use crate::core::model::ModelKey;
 use crate::core::odoo::SyncOdoo;
-use crate::core::symbols::symbol_keys::{ModelSymbolKey, ModuleKey, SourceFileKey, SymbolKey, XmlId};
+use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, XmlId};
 use crate::features::ast_utils::StringContext;
 use crate::threads::SessionInfo;
 
 use super::call_args::resolve_call_argument;
 
-/// What a model-related string literal resolves to. Shared by go-to-definition and
+/// What a model-related string literal resolves to. Shared by go-to-definition, hover and
 /// semantic tokens.
 pub enum StringResolution {
     /// Field/method symbols with the sub-range each covers (dotted paths → one per segment)
     Members(Vec<(SymbolKey, TextRange)>),
-    Model(Vec<ModelSymbolKey>),
+    Model(ModelKey),
     Module(ModuleKey),
     XmlId(Vec<XmlId>),
 }
@@ -32,9 +33,6 @@ impl StringResolution {
             (StringResolution::Members(members), StringResolution::Members(others)) => {
                 StringResolution::Members(members.into_iter().chain(others).unique().collect())
             }
-            (StringResolution::Model(models), StringResolution::Model(others)) => {
-                StringResolution::Model(models.into_iter().chain(others).unique().collect())
-            }
             (resolution, _) => resolution,
         }
     }
@@ -48,45 +46,21 @@ pub enum SegmentPick {
     All,
 }
 
-/// Resolve a string using its syntactic context, e.g. a call argument.
-/// Returns the fields/methods with the sub-range each covers, or a model.
-pub(super) fn resolve_string_in_context(
-    session: &mut SessionInfo,
-    file_symbol: SourceFileKey,
-    string: &ExprStringLiteral,
-    string_ctx: &StringContext,
-    pick: SegmentPick,
-) -> Option<StringResolution> {
-    let from_module = session.st().find_module(file_symbol);
-    // Get the scope from an offset inside the string, after the opening quote
-    let offset = string.range.start().to_usize() + 1;
-    let scope = session.st().get_scope_symbol(file_symbol, offset as u32, false);
-    match string_ctx {
-        StringContext::CallArgument(call_expr) => {
-            resolve_call_argument(session, scope, from_module, string, call_expr, pick)
-        },
-        StringContext::ModelOrder => None,
-    }
-}
-
-/// The symbols of the model `name`, as seen from `from_module`.
-pub(super) fn find_model_symbols(
+/// Returns the model `name` if one of its symbols is visible from `from_module`.
+pub(super) fn find_model(
     session: &SessionInfo,
     name: &str,
     from_module: Option<ModuleKey>,
-) -> Vec<ModelSymbolKey> {
-    let Some(model) = session.model_mgr().get_model_key(name) else {
-        return vec![];
-    };
-    session.model_mgr()[model]
-        .get_model_symbols(session.st(), from_module)
-        .collect()
+) -> Option<ModelKey> {
+    let model = session.model_mgr().get_model_key(name)?;
+    session.model_mgr()[model].get_model_symbols(session.st(), from_module).next().is_some().then_some(model)
 }
 
-/// Resolve a model-related string to its symbols/category, in this order:
-/// its context (field/method or model) → module → model → xml id.
-/// `SegmentPick::All` returns every dotted segment (tokens) instead of just
-/// the one under the cursor.
+/// Resolve a model-related string to its symbols. A context that names the string's symbols
+/// decides alone: a call argument names what its parameter expects, e.g. fields or a model. Any
+/// other string is looked up by name.
+/// `SegmentPick::All` returns every dotted segment (tokens) instead of just the one under the
+/// cursor.
 pub fn resolve_string_symbols(
     session: &mut SessionInfo,
     file_symbol: SourceFileKey,
@@ -96,26 +70,43 @@ pub fn resolve_string_symbols(
     pick: SegmentPick,
 ) -> Option<StringResolution> {
     let from_module = session.st().find_module(file_symbol);
-    let string_val = string.value.to_str();
-    if let Some(string_ctx) = string_ctx
-        && let Some(resolution) = resolve_string_in_context(session, file_symbol, string, string_ctx, pick) {
-        return Some(resolution);
+    if let Some(string_ctx) = string_ctx {
+        // Get the scope from an offset inside the string, after the opening quote
+        let offset = string.range.start().to_usize() + 1;
+        let scope = session.st().get_scope_symbol(file_symbol, offset as u32, false);
+        match string_ctx {
+            StringContext::ModelOrder => {},
+            StringContext::CallArgument(call_expr) => {
+                if let Some(resolution) = resolve_call_argument(session, scope, from_module, string, call_expr, pick) {
+                    return Some(resolution);
+                }
+            },
+        }
     }
+    find_symbols_by_name(session, file_symbol, file_path, from_module, string.value.to_str())
+}
+
+fn find_symbols_by_name(
+    session: &mut SessionInfo,
+    file_symbol: SourceFileKey,
+    file_path: &str,
+    from_module: Option<ModuleKey>,
+    name: &str,
+) -> Option<StringResolution> {
     if let SourceFileKey::Module(module_key) = file_symbol && file_path.ends_with("__manifest__.py") {
         let dir_alias = {
             let module_symbol = &session.st()[module_key];
-            (module_symbol.module_name.as_str() == string_val).then(|| module_symbol.dir_name.clone())
+            (module_symbol.module_name.as_str() == name).then(|| module_symbol.dir_name.clone())
         };
-        let lookup = dir_alias.as_ref().map(|d| d.as_str()).unwrap_or(string_val);
+        let lookup = dir_alias.as_ref().map(|d| d.as_str()).unwrap_or(name);
         if let Some(module) = session.sync_odoo.modules.get(lookup).copied().and_then(|m| m.upgrade(session.st())) {
             return Some(StringResolution::Module(module));
         }
     }
-    let model_syms = find_model_symbols(session, string_val, from_module);
-    if !model_syms.is_empty() {
-        return Some(StringResolution::Model(model_syms));
+    if let Some(model) = find_model(session, name, from_module) {
+        return Some(StringResolution::Model(model));
     }
-    let xml_ids = SyncOdoo::get_xml_ids(session, file_symbol, string_val, TextRange::default(), &mut vec![]);
+    let xml_ids = SyncOdoo::get_xml_ids(session, file_symbol, name, TextRange::default(), &mut vec![]);
     let xml_syms: Vec<_> = xml_ids.iter_valid(session.st()).collect();
     if !xml_syms.is_empty() {
         return Some(StringResolution::XmlId(xml_syms));

@@ -52,9 +52,9 @@ pub struct GotoUtils {}
 impl GotoUtils {
     fn push_string_sources(session: &mut SessionInfo, resolution: StringResolution, file_symbol: SourceFileKey, string_range: TextRange, sources: &mut Vec<GotoSource>) {
         let path = session.st().path(file_symbol).to_string();
+        let from_module = session.st().find_module(file_symbol);
         match resolution {
             StringResolution::Members(members) => {
-                let from_module = session.st().find_module(file_symbol);
                 let mut display_name_classes: HashSet<SymbolKey> = HashSet::default();
                 for (field, field_range) in members {
                     if let Some(name) = GotoUtils::implicit_magic_field_name(session, field) {
@@ -74,7 +74,8 @@ impl GotoUtils {
                     GotoUtils::add_display_name_compute_methods_for_symbol(session, sources, class_sym, from_module);
                 }
             }
-            StringResolution::Model(model_syms) => {
+            StringResolution::Model(model) => {
+                let model_syms: Vec<_> = session.model_mgr()[model].get_model_symbols(session.st(), from_module).collect();
                 let len_syms = model_syms.len();
                 for sym_key in model_syms.into_iter().map(SymbolKey::from) {
                     if let Some(class_file) = session.st().get_file(sym_key) &&

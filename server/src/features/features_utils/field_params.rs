@@ -6,7 +6,7 @@ use crate::threads::SessionInfo;
 
 use super::field_paths;
 use super::model_members;
-use super::string_resolution::{SegmentPick, StringResolution, find_model_symbols};
+use super::string_resolution::{SegmentPick, StringResolution, find_model};
 
 /// Special type of parameter of a model field, indicating what kind of value it expects in odoo context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,9 +95,8 @@ pub(super) fn resolve_field_param(
 ) -> Option<StringResolution> {
     let member_results = match field_param {
         FieldParam::Comodel => {
-            let models = find_model_symbols(session, string.value.to_str(), from_module);
-            // Models, not members, returned directly.
-            return (!models.is_empty()).then_some(StringResolution::Model(models));
+            // A model, not members, returned directly.
+            return find_model(session, string.value.to_str(), from_module).map(StringResolution::Model);
         }
         FieldParam::Related | FieldParam::Depends => {
             let model = model_members::enclosing_model(session, scope)?;

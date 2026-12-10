@@ -1207,6 +1207,45 @@ fn test_decoded_values_vs_source_offsets() {
     assert!(failures.is_empty(), "Decoded values vs source offsets:\n{}", failures.join("\n"));
 }
 
+/// Hover on strings that name a model, an XML record or a module, by their context or by name.
+pub fn test_hover_on_name_strings(mut session: SessionInfo) {
+    let addon = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join("addons")
+        .join("module_semantic_tokens");
+    let main = Fixture::open(&mut session, &addon.join("models").join("sem_tokens_main.py").sanitize());
+    let manifest = Fixture::open(&mut session, &addon.join("__manifest__.py").sanitize());
+    let mut failures = vec![];
+    let model_hover = "Model in module_semantic_tokens: SemTokensOther  \n***  \ninherited in module_semantic_tokens  \\\n";
+    let str_hover = "```python  \\\n(class) str  \n```";
+    // (case, file, anchor of the line, string, its whole hover)
+    let cases = [
+        ("comodel", &main, "other_id = fields.Many2one('sem.tokens.other')", "sem.tokens.other", model_hover),
+        ("comodel not in the dependencies", &main, "hidden_id = fields.Many2one(", "module_2.custom_model", str_hover),
+        ("model name", &main, "_ = self.env['sem.tokens.other']", "sem.tokens.other", model_hover),
+        ("XML id", &main, "sem_token_record')", "sem_token_record",
+            "```\n(XML record) module_semantic_tokens.sem_token_record\nmodel: sem.tokens.other\nfile: sem_tokens_records.xml\n```"),
+        ("module in a manifest", &manifest, "'depends': ['module_1']", "module_1", "Module: module_1  \n***  \nDependencies:  \n- base"),
+        ("own name in a manifest", &manifest, "'name': 'Module for Semantic Tokens'", "Module for",
+            "Module: module_semantic_tokens  \n***  \nDependencies:  \n- base  \n- module_1"),
+        ("other string in a manifest", &manifest, "'license': 'LGPL-3'", "LGPL-3", str_hover),
+        ("unknown XML id", &main, "no_such_record')", "no_such_record", str_hover),
+        ("XML id of a menu item", &main, "sem_token_menu')", "sem_token_menu", str_hover),
+    ];
+    for (case, fixture, anchor, string, expected) in cases {
+        catch(&mut failures, case, || {
+            let hover = fixture.hover(&mut session, fixture.position(fixture.find_line(anchor), string, 0));
+            if hover == expected {
+                vec![]
+            } else {
+                vec![format!("expected hover {expected:?}, got: {hover:?}")]
+            }
+        });
+    }
+    assert!(failures.is_empty(), "hover on name strings:\n{}", failures.join("\n"));
+}
+
 /// Hover and definition at `position` must match the control's.
 fn same_as_control(session: &mut SessionInfo, fixture: &Fixture, position: (u32, u32), control_hover: &str, control_targets: &[(lsp_types::Uri, lsp_types::Range)]) -> Vec<String> {
     let mut problems = vec![];
@@ -1249,6 +1288,16 @@ impl Fixture {
         };
         let lines = fs::read_to_string(path).unwrap().lines().map(str::to_string).collect();
         Fixture { file_symbol, file_info, lines }
+    }
+
+    /// Returns the 1-based number of the only line containing `anchor`.
+    fn find_line(&self, anchor: &str) -> u32 {
+        let lines: Vec<usize> = self.lines.iter().enumerate()
+            .filter(|(_, line)| line.contains(anchor))
+            .map(|(index, _)| index + 1)
+            .collect();
+        assert_eq!(lines.len(), 1, "`{anchor}` must be on exactly one line, found on {lines:?}");
+        lines[0] as u32
     }
 
     /// LSP position (UTF-16) of the `char_index`-th char of `needle`, which must appear exactly
