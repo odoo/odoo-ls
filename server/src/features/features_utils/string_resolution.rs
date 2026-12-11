@@ -10,6 +10,7 @@ use crate::features::ast_utils::StringContext;
 use crate::oyarn;
 use crate::threads::SessionInfo;
 
+use super::attribute_values::{resolve_assigned_value, resolve_compared_value};
 use super::call_args::resolve_call_argument;
 use super::order::{find_order_fields, order_model_class};
 
@@ -150,6 +151,12 @@ pub fn resolve_string_symbols(
             StringResolutionLookup::ResolvedWithValue(resolution) => Some(resolution),
             StringResolutionLookup::ResolvedWithoutValue => None,
             StringResolutionLookup::NotResolved => by_name(session),
+        },
+        StringContext::Comparison(compare) => {
+            resolve_compared_value(session, file_symbol, from_module, string, compare).or_else(|| by_name(session))
+        },
+        StringContext::AssignedValue { target, value } => {
+            resolve_assigned_value(session, file_symbol, from_module, string, target, value).or_else(|| by_name(session))
         },
     }
 }

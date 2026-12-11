@@ -20,6 +20,7 @@ use crate::{
 
 use ruff_python_ast::{Arguments, Expr, ExprStringLiteral};
 use ruff_text_size::{Ranged, TextRange, TextSize};
+use std::sync::Arc;
 
 /// Domain operators testing whether a field equals one of the values, e.g. `('state', 'in', ['draft'])`.
 pub const EQUALITY_OPERATORS: [&str; 4] = ["=", "!=", "in", "not in"];
@@ -32,8 +33,9 @@ pub struct SelectionValue(pub OYarn, pub OYarn, pub TextRange);
 /// The values of one `selection` or `selection_add` argument.
 #[derive(Debug, Clone, PartialEq, Hash)]
 pub enum DeclaredSelection {
-    /// The values, and the constant holding them, `None` when they are written in the call or in XML
-    Known(Vec<SelectionValue>, Option<Wk<SymbolKey>>),
+    /// The values, and the constant holding them, `None` when they are written in the call or in XML.
+    /// Shared, as the context holding them is cloned each time the field is evaluated
+    Known(Arc<[SelectionValue]>, Option<Wk<SymbolKey>>),
     /// A method, a lambda, or a list odoo-ls can't read
     Unknown,
 }
@@ -76,8 +78,8 @@ impl DeclaredSelection {
         match declared {
             Some(Self::Known(values, _)) => Self::Known(
                 values
-                    .into_iter()
-                    .map(|SelectionValue(key, label, _)| SelectionValue(key, label, range))
+                    .iter()
+                    .map(|SelectionValue(key, label, _)| SelectionValue(key.clone(), label.clone(), range))
                     .collect(),
                 None,
             ),
@@ -103,7 +105,7 @@ impl DeclaredSelection {
                 _ => return Self::Unknown,
             }
         }
-        Self::Known(values, holder.map(Wk::from))
+        Self::Known(values.into(), holder.map(Wk::from))
     }
 }
 
