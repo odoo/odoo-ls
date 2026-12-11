@@ -31,7 +31,7 @@ pub struct SectionRange {
 pub trait SymbolMgr {
     fn get_sections(&self) -> &[SectionRange];
     fn symbols(&self) -> &HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>>;
-    fn get_section_for(&self, position: u32) -> SectionRange;
+    fn get_section_for(&self, position: u32) -> &SectionRange;
     fn get_last_index(&self) -> u32;
     fn add_section(&mut self, range_start: TextSize, maybe_previous_indexes: Option<SectionIndex>) -> SectionRange;
     fn change_parent(&mut self, new_parent: SectionIndex, section: &mut SectionRange);
@@ -86,8 +86,8 @@ impl SymbolMgr for name {
         &self.symbols
     }
 
-    fn get_section_for(&self, position: u32) -> SectionRange {
-        self.sections.iter().rev().find(|section| section.start <= position).unwrap_or(self.sections.last().unwrap()).clone()
+    fn get_section_for(&self, position: u32) -> &SectionRange {
+        self.sections.iter().rev().find(|section| section.start <= position).unwrap_or_else(|| self.sections.last().unwrap())
     }
 
     fn get_last_index(&self) -> u32 {

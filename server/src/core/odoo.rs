@@ -31,6 +31,7 @@ use crate::threads::{send_notification_via, SessionInfo, ThreadMessage, TsServer
 use crate::features::semantic_tokens::SemanticTokensFeature;
 use crate::weak_collections::{WeakMap, WeakSet};
 use crate::utils::{HashMap, is_dir_cs, is_file_cs, range_to_text_range};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -87,6 +88,7 @@ pub struct TypeshedWeakReferences {
     ellipsis: Wk<SymbolKey>,
     bytes: Wk<SymbolKey>,
     object: Wk<SymbolKey>,
+    builtins: Cell<Wk<SymbolKey>>,
 }
 
 impl Default for TypeshedWeakReferences {
@@ -111,6 +113,7 @@ impl TypeshedWeakReferences {
             ellipsis: Wk::null(),
             bytes: Wk::null(),
             object: Wk::null(),
+            builtins: Cell::new(Wk::null()),
         }
     }
 }
@@ -1290,6 +1293,15 @@ impl SyncOdoo {
             .collect()
     }
 
+    pub fn get_builtins(&self) -> SymbolKey {
+        if let Some(key) = self.typeshed_weak_cache.builtins.get().upgrade(&self.symbol_table) {
+            return key;
+        }
+        let key = self.get_symbol("", (&["builtins"], &[]), u32::MAX)[0];
+        self.typeshed_weak_cache.builtins.set(key.into());
+        key
+    }
+
     pub fn get_ts_dict(&mut self) -> Wk<SymbolKey> {
         if self.typeshed_weak_cache.dict.is_expired(&self.symbol_table) {
             self.typeshed_weak_cache.dict = self.get_symbol("", (&["builtins"], &["dict"]), u32::MAX).last().copied().unwrap().into();
@@ -1421,7 +1433,12 @@ impl SyncOdoo {
         let Some(cache) = self.import_cache.as_mut().map(|c| &mut c.is_file_cs) else {
             return is_file_cs(path);
         };
-        *cache.entry(path.to_string()).or_insert_with(|| is_file_cs(path))
+        if let Some(&cached) = cache.get(path) {
+            return cached;
+        }
+        let result = is_file_cs(path);
+        cache.insert(path.to_string(), result);
+        result
     }
 
     /// Cached version of `is_dir_cs` that uses the import cache if available.
@@ -1430,7 +1447,12 @@ impl SyncOdoo {
         let Some(cache) = self.import_cache.as_mut().map(|c| &mut c.is_dir_cs) else {
             return is_dir_cs(path);
         };
-        *cache.entry(path.to_string()).or_insert_with(|| is_dir_cs(path))
+        if let Some(&cached) = cache.get(path) {
+            return cached;
+        }
+        let result = is_dir_cs(path);
+        cache.insert(path.to_string(), result);
+        result
     }
 
     /// Take the prepared payload (Python AST or XML/CSV data file) for
@@ -2018,7 +2040,7 @@ impl Odoo {
         let mut to_delete = vec![];
         let mut to_change = vec![];
         for event in params.changes {
-            if event.uri.to_string().contains(".git") {
+            if event.uri.as_str().contains(".git") {
                 continue;
             }
             match event.typ {

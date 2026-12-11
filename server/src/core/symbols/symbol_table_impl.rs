@@ -12,7 +12,7 @@ use crate::{
         build_scheduler::BuildScheduler,
         diagnostics::{Diag, DiagnosticCode, create_diag},
         entry_point::EntryPointKey,
-        evaluation::{Evaluation, EvaluationSymbolPtr},
+        evaluation::{Evaluation, EvaluationSymbol, EvaluationSymbolPtr},
         evaluation_context::{Context, ContextKey, ContextValue},
         file_mgr::{FileInfo, FileMgr, NoqaInfo},
         model::{ModelClassesWalker, ModelKey},
@@ -31,7 +31,7 @@ use crate::{
                 BuildableSymbolKey, ClassKey, FunctionKey, KeyValidator, ModuleKey, NamespaceKey,
                 RootKey, SourceFileKey, SymbolKey, VariableKey, XmlDataKey, XmlRecordKey,
             },
-            symbol_mgr::{ContentSymbols, SectionIndex, SectionRange, SymbolMgr, iter_symbol_keys},
+            symbol_mgr::{ContentSymbols, SectionIndex, SymbolMgr, iter_symbol_keys},
         },
     }, oyarn, threads::SessionInfo, tree::{OYarnExt, Tree}, utils::{HashMap, HashSet, PathSanitizer}, weak_collections::WeakSet,
 };
@@ -655,6 +655,10 @@ impl SymbolTable {
         }
     }
 
+    pub fn evaluation_symbols(&self, target: impl Into<SymbolKey>) -> Vec<EvaluationSymbol> {
+        self.evaluations(target.into()).map_or_else(Vec::new, |evals| evals.iter().map(|e| e.symbol.clone()).collect())
+    }
+
     pub fn evaluations(&self, target: SymbolKey) -> Option<&Vec<Evaluation>> {
         match target {
             SymbolKey::File(_) => { None },
@@ -958,7 +962,7 @@ impl SymbolTable {
         };
         let sections = target_sym_mgr.symbols().get(name);
         let mut content = if let Some(sections) = sections {
-            let section: SectionRange = target_sym_mgr.get_section_for(position);
+            let section = target_sym_mgr.get_section_for(position);
             self.get_loc_symbol(target_sym_mgr, sections, position, &SectionIndex::INDEX(section.index), &mut HashSet::default())
         } else {
             ContentSymbols::default()
@@ -1027,7 +1031,7 @@ impl SymbolTable {
         match index {
                 SectionIndex::NONE => { return res; },
                 SectionIndex::INDEX(index) => {
-                if acc.contains(index){
+                if !acc.insert(*index) {
                     res.always_defined = true;
                     return res;
                 }
@@ -1041,7 +1045,6 @@ impl SymbolTable {
                         }
                     }
                 }
-                acc.insert(*index);
                 if !res.symbols.is_empty() {
                     res.always_defined = true;
                     return res;
@@ -1352,14 +1355,14 @@ impl SymbolTable {
             return res;
         };
         SyncOdoo::ensure_func_evaluations(session, get_method);
-        let evaluations = session.st()[get_method].evaluations.clone();
+        let evaluations = session.st().evaluation_symbols(get_method);
         let merged_context = if let Some(context) = context {
             &Context::merge(context, symbol_context)
         } else {
             symbol_context
         };
         for get_method_eval in evaluations.iter() {
-            let get_result = get_method_eval.symbol.get_symbol_as_weak(session, Some(merged_context), &mut vec![], None);
+            let get_result = get_method_eval.get_symbol_as_weak(session, Some(merged_context), &mut vec![], None);
             if !get_result.weak.is_expired(session.st()) {
                 let mut eval = Evaluation::eval_from_symbol(session.st(), get_result.weak, get_result.instance);
                 match eval.symbol.get_mut_symbol_ptr() {
@@ -1379,7 +1382,7 @@ impl SymbolTable {
     }
 
     fn next_refs_variable(session: &mut SessionInfo, key: VariableKey, context: Option<&Context>, symbol_context: &Context) -> Vec<EvaluationSymbolPtr> {
-        let evaluations = session.sync_odoo.symbol_table[key].evaluations.clone();
+        let evaluations = session.st().evaluation_symbols(key);
         Self::next_refs_of_evaluations(session, evaluations, context, symbol_context)
     }
 
@@ -1388,19 +1391,18 @@ impl SymbolTable {
     This also lets evaluation hooks placed on the property (e.g. Environment.user) contribute. */
     fn next_refs_property_function(session: &mut SessionInfo, key: FunctionKey, context: Option<&Context>, symbol_context: &Context) -> Vec<EvaluationSymbolPtr> {
         SyncOdoo::ensure_func_evaluations(session, key);
-        let evaluations = session.sync_odoo.symbol_table[key].evaluations.clone();
+        let evaluations = session.st().evaluation_symbols(key);
         Self::next_refs_of_evaluations(session, evaluations, context, symbol_context)
     }
 
-    fn next_refs_of_evaluations(session: &mut SessionInfo, evaluations: Vec<Evaluation>, context: Option<&Context>, symbol_context: &Context) -> Vec<EvaluationSymbolPtr> {
+    fn next_refs_of_evaluations(session: &mut SessionInfo, evaluations: Vec<EvaluationSymbol>, context: Option<&Context>, symbol_context: &Context) -> Vec<EvaluationSymbolPtr> {
         let mut res = Vec::new();
-        let ctx = if let Some(context) = context {
-            &Context::merge(symbol_context, context)
-        } else {
-            symbol_context
+        let ctx = match context {
+            Some(context) if evaluations.iter().any(|e| e.get_symbol_hook.is_some()) => &Context::merge(symbol_context, context),
+            _ => symbol_context,
         };
         for eval in evaluations.iter() {
-            let mut sym = eval.symbol.get_symbol(session, Some(ctx), &mut vec![], None);
+            let mut sym = eval.get_symbol(session, Some(ctx), &mut vec![], None);
             if let EvaluationSymbolPtr::WEAK(w) | EvaluationSymbolPtr::SELF(w) = &mut sym {
                 if let Some(base_attr) = symbol_context.get(ContextKey::BaseAttr)
                     && !w.context.get(ContextKey::IsAttrOfInstance).map(|x| x.as_bool()).unwrap_or(false) {
@@ -1466,35 +1468,35 @@ impl SymbolTable {
             instance: Option<bool>,
             context: Context,
         }
-        let default_result = match filter_on_tree.as_ref() {
+        let default_result = || match filter_on_tree.as_ref() {
             Some(_) => vec![],
             None => vec![evaluation.clone()],
         };
-        let stop_on_tree_syms = filter_on_tree.map(|tree| session.sync_odoo.get_symbol("", tree, u32::MAX));
-        if matches!(stop_on_tree_syms.as_ref(), Some(syms) if syms.is_empty()) {
-            // can't find the tree symbol, stop here
-            return default_result;
-        }
         let EvaluationSymbolPtr::WEAK(w) = evaluation else {
             // Non-weak evaluations are final
-            return default_result
+            return default_result()
         };
         let Some(symbol_key) = w.weak.upgrade(session.st()) else {
-            return default_result;
+            return default_result();
         };
         if stop_on_value
             && let Some(evals) = session.st().evaluations(symbol_key) {
                 for eval in evals.iter() {
                     if eval.value.is_some() {
-                        return default_result;
+                        return default_result();
                     }
                 }
             }
+        let stop_on_tree_syms = filter_on_tree.map(|tree| session.sync_odoo.get_symbol("", tree, u32::MAX));
+        if matches!(stop_on_tree_syms.as_ref(), Some(syms) if syms.is_empty()) {
+            // can't find the tree symbol, stop here
+            return default_result();
+        }
         let can_eval_external = !session.st().is_external(symbol_key);
         //return a list of all possible evaluation: a weak ptr to the final symbol, and a bool indicating if this is an instance or not
-        let mut work_queue: VecDeque<_> = Self::next_refs(session, symbol_key, context, &w.context, stop_on_type).into_iter().collect();
+        let mut work_queue = VecDeque::from(Self::next_refs(session, symbol_key, context, &w.context, stop_on_type));
         if work_queue.is_empty() {
-            return default_result;
+            return default_result();
         }
         if w.instance.is_some_and(|v| v) {
             //if the previous evaluation was set to True, we want to keep it
@@ -1621,9 +1623,9 @@ impl SymbolTable {
                 continue;
             };
             if let SymbolKey::Variable(variable_key) = symbol && session.st()[variable_key].is_import_variable {
-                let evaluations = session.st()[variable_key].evaluations.clone();
+                let evaluations = session.st().evaluation_symbols(variable_key);
                 for eval in evaluations {
-                    symbols.push_back(eval.symbol.get_symbol(session, context, &mut vec![], None));
+                    symbols.push_back(eval.get_symbol(session, context, &mut vec![], None));
                 }
             } else {
                 res.push(current_sym);
@@ -1869,8 +1871,7 @@ impl SymbolTable {
             // A function can reference another name from the full outer scope so no position is needed
             Self::infer_name(odoo, parent, name, None)
         } else if symbol_table.name(on_symbol) != "builtins" || on_symbol_type != SymType::FILE {
-            let builtins = odoo.get_symbol("", (&["builtins"], &[]), u32::MAX)[0];
-            Self::infer_name(odoo, builtins, name, None)
+            Self::infer_name(odoo, odoo.get_builtins(), name, None)
         } else {
             ContentSymbols::default()
         }
@@ -1897,10 +1898,9 @@ impl SymbolTable {
         let SymbolKey::Variable(v) = target else {
             return false;
         };
-        let var_symbol = &session.sync_odoo.symbol_table[v];
-        let evaluations = var_symbol.evaluations.clone();
+        let evaluations = session.st().evaluation_symbols(v);
         for eval in evaluations {
-            let symbol = eval.symbol.get_symbol(session, None,  &mut vec![], None);
+            let symbol = eval.get_symbol(session, None,  &mut vec![], None);
             let eval_weaks = Self::follow_ref(&symbol, session, None, true, false, None, None);
             for eval_weak in eval_weaks.iter() {
                 if let Some(key) = eval_weak.upgrade_weak(&session.sync_odoo.symbol_table)
@@ -1920,10 +1920,9 @@ impl SymbolTable {
         let SymbolKey::Variable(v) = target else {
             return false;
         };
-        let var_symbol = &session.sync_odoo.symbol_table[v];
-        let evals = var_symbol.evaluations.clone();
+        let evals = session.st().evaluation_symbols(v);
         for eval in evals.iter() {
-            let symbol = eval.symbol.get_symbol(session, None,  &mut vec![], None);
+            let symbol = eval.get_symbol(session, None,  &mut vec![], None);
             let eval_weaks = Self::follow_ref(&symbol, session, None, true, false, None, None);
             for eval_weak in eval_weaks.iter() {
                 if let Some(key) = eval_weak.upgrade_weak(&session.sync_odoo.symbol_table)
@@ -2014,21 +2013,17 @@ impl SymbolTable {
     }
 
     pub fn is_specific_field_class(session: &SessionInfo, target: SymbolKey, field_names: &[&str]) -> bool {
-        let tree = session.sync_odoo.get_main_entry_tree(target).flatten();
-        let Some(tree_last) = tree.last() else {
-            return false;
-        };
         Self::is_field_class(session, target)
-            && field_names.iter().any(|&name| { tree_last == name })
+            && field_names.contains(&session.st().name(target).as_str())
     }
 
     pub fn is_specific_field(session: &mut SessionInfo, target: SymbolKey, field_names: &[&str]) -> bool {
         let SymbolKey::Variable(v) = target else {
             return false;
         };
-        let evaluations = session.st()[v].evaluations.clone();
+        let evaluations = session.st().evaluation_symbols(v);
         for eval in evaluations.iter() {
-            let symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
+            let symbol = eval.get_symbol(session, None, &mut vec![], None);
             let eval_weaks = Self::follow_ref(&symbol, session, None, true, false, None, None);
             for eval_weak in eval_weaks.iter() {
                 if let Some(symbol) = eval_weak.upgrade_weak(session.st())
@@ -2126,8 +2121,7 @@ impl SymbolTable {
         let mut visited_symbols: HashSet<SymbolKey> = HashSet::default();
         let extend_result = |syms: Vec<SymbolKey>, result: &mut Vec<SymbolKey>, visited_symbols: &mut HashSet<SymbolKey>| {
             syms.iter().for_each(|&sym|{
-                if !visited_symbols.contains(&sym){
-                    visited_symbols.insert(sym);
+                if visited_symbols.insert(sym){
                     result.push(sym);
                 }
             });

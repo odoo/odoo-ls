@@ -317,8 +317,8 @@ impl PythonValidator {
             let variable = session.st().get_positioned_symbol(*self.sym_stack.last().unwrap(), var_name, &alias.range);
             if let Some(variable) = variable {
                 let v = variable.unwrap_variable_key();
-                for evaluation in session.st()[v].evaluations.clone() {
-                    let eval_sym = evaluation.symbol.get_symbol(session, None, &mut self.diagnostics, Some(file_symbol.into()));
+                for evaluation in session.st().evaluation_symbols(v) {
+                    let eval_sym = evaluation.get_symbol(session, None, &mut self.diagnostics, Some(file_symbol.into()));
                     match eval_sym {
                         EvaluationSymbolPtr::WEAK(w) => {
                             if let Some(symbol) = w.weak.upgrade(session.st()) {
@@ -388,9 +388,9 @@ impl PythonValidator {
             let SymbolKey::Variable(v) = symbol else {
                 continue;
             };
-            let evals = session.st()[v].evaluations.clone();
+            let evals = session.st().evaluation_symbols(v);
             for eval in evals.iter() {
-                let symbol = eval.symbol.get_symbol(session, None,  &mut vec![], None);
+                let symbol = eval.get_symbol(session, None,  &mut vec![], None);
                 let eval_weaks = SymbolTable::follow_ref(&symbol, session, None, true, false, None, None);
                 for eval_weak in eval_weaks {
                     let Some(symbol) = eval_weak.upgrade_weak(session.st()) else {continue};
@@ -632,8 +632,8 @@ impl PythonValidator {
         let Some(model) = session.model_mgr().get_model_key(&model_name) else {
             return;
         };
-        let inherited_model_names = session.st()[class]._model.as_ref().unwrap().inherit.clone();
-        if !inherited_model_names.contains(&model_name)
+        let is_inherited = session.st()[class]._model.as_ref().unwrap().inherit.contains(&model_name);
+        if !is_inherited
             // Defining it here because it is an expensive call
             && let conflicting_symbols = session.model_mgr()[model]
                 .get_main_symbols(session, maybe_from_module)

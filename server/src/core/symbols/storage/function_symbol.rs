@@ -9,7 +9,7 @@ use crate::core::evaluation_context::Context;
 
 use super::{symbol_mgr::{SectionRange, SymbolMgr}};
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum ArgumentType {
     #[allow(non_camel_case_types)]
     POS_ONLY,

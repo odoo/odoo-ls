@@ -119,11 +119,17 @@ macro_rules! diagnostic_codes {
             }
         }
 
+        impl DiagnosticCode {
+            pub const fn as_str(&self) -> &'static str {
+                match self {
+                    $( DiagnosticCode::$name => stringify!($name), )*
+                }
+            }
+        }
+
         impl std::fmt::Display for DiagnosticCode {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match self {
-                    $( DiagnosticCode::$name => write!(f, stringify!($name)), )*
-                }
+                f.write_str(self.as_str())
             }
         }
 
@@ -161,8 +167,8 @@ pub fn get_severity(
     code: DiagnosticCode,
     session: &SessionInfo,
 ) -> Option<DiagnosticSeverity> {
-    let setting = session.sync_odoo.config.diagnostic_settings().get(&code).cloned()
-        .unwrap_or(DIAGNOSTIC_INFOS[&code].default_setting);
+    let setting = session.sync_odoo.config.diagnostic_setting(code)
+        .unwrap_or_else(|| DIAGNOSTIC_INFOS[&code].default_setting);
     match setting {
         DiagnosticSetting::Error => Some(DiagnosticSeverity::ERROR),
         DiagnosticSetting::Warning => Some(DiagnosticSeverity::WARNING),
@@ -191,10 +197,9 @@ pub fn create_diag(
     params: &[&str],
     range: TextRange,
 ) -> Option<Diag> {
-    let code_string = code.to_string();
     match &session.current_noqa {
         NoqaInfo::All => return None,
-        NoqaInfo::Codes(codes) => if codes.contains(&code_string) {return None},
+        NoqaInfo::Codes(codes) => if codes.iter().any(|c| c == code.as_str()) {return None},
         NoqaInfo::None => {}
     }
     let severity = get_severity(code, session)?;
@@ -202,7 +207,7 @@ pub fn create_diag(
         range,
         severity,
         message: format_message(code, params),
-        code: code_string,
+        code: code.to_string(),
         related_info: Vec::new(),
         tags: Vec::new(),
     })

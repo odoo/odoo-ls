@@ -250,9 +250,9 @@ impl ContextValue {
         }
     }
 
-    pub fn as_arguments(&self) -> Arguments {
+    pub fn as_arguments(&self) -> &Arguments {
         match self {
-            ContextValue::ARGUMENTS(a) => a.clone(),
+            ContextValue::ARGUMENTS(a) => a,
             _ => panic!("Not an arguments")
         }
     }
