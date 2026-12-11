@@ -19,11 +19,24 @@ pub(super) fn find_nested_fields(
     && session.st()[class]._model.is_none() {
         return vec![];
     }
+    find_fields_by_path(session, base_symbol, from_module, string, string.value.to_str(), 0, pick)
+}
+
+/// Returns the fields of the field path `path`, written at the index `path_start` of the value of
+/// `string`. Each name of the path is a field of the comodel of the one before, starting on `model`.
+pub(super) fn find_fields_by_path(
+    session: &mut SessionInfo,
+    model: ModelSymbolKey,
+    from_module: Option<ModuleKey>,
+    string: &ExprStringLiteral,
+    path: &str,
+    path_start: usize,
+    pick: SegmentPick,
+) -> Vec<(SymbolKey, TextRange)> {
     // Fields of the path, as (start, end) indexes in the string
-    let field_name = string.value.to_str();
     let mut segments = vec![];
-    let mut segment_start = 0;
-    for name in field_name.split(".") {
+    let mut segment_start = path_start;
+    for name in path.split('.') {
         segments.push((segment_start, segment_start + name.len()));
         segment_start += name.len() + 1;
     }
@@ -41,12 +54,12 @@ pub(super) fn find_nested_fields(
         }
     };
     let mut results = vec![];
-    let mut deep_field_walker = DeepFieldEvalWalker::new(base_symbol.into(), from_module);
-    for (idx, field_sub_name) in field_name.split(".").map(|x| x.to_string()).enumerate() {
+    let mut deep_field_walker = DeepFieldEvalWalker::new(model.into(), from_module);
+    for (idx, field_sub_name) in path.split('.').enumerate() {
         let Some(base_symbol) = deep_field_walker.get_model_symbol(session) else {
             break;
         };
-        let field_symbols = deep_field_walker.get_model_fields(session, base_symbol, &field_sub_name);
+        let field_symbols = deep_field_walker.get_model_fields(session, base_symbol, field_sub_name);
         let (start, end) = segments[idx];
         let segment_range = AstUtils::range_in_file(string, start, end);
         match pick {

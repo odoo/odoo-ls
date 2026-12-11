@@ -102,3 +102,18 @@ class SemTokensComodels(models.Model):
     usage_ids = fields.One2many('sem.tokens.usage', 'other_id')
     # Only a One2many takes the inverse field on its comodel
     other_ids = fields.Many2many('sem.tokens.other', inverse_name='other_name')
+
+
+class SemTokensMenuRef(models.Model):
+    _inherit = 'sem.tokens.other'
+
+    def menu_ref(self):
+        # A menu item has an XML id, but is not a record
+        _ = self.env.ref('module_semantic_tokens.sem_token_menu')
+
+
+class SemTokensHiddenComodel(models.Model):
+    _inherit = 'sem.tokens.usage'
+
+    # module_2 is not a dependency of this module
+    hidden_id = fields.Many2one('module_2.custom_model')

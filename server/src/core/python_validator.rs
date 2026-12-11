@@ -23,6 +23,8 @@ use super::file_mgr::{FileInfo, FileMgr};
 use super::import_resolver::manual_import;
 use super::python_arch_eval::PythonArchEval;
 
+mod order;
+
 #[derive(Debug)]
 pub struct PythonValidator {
     entry_point: EntryPointKey,
@@ -277,9 +279,10 @@ impl PythonValidator {
     fn visit_class_def(&mut self, session: &mut SessionInfo, c: &StmtClassDef) {
         let sym = session.st().get_positioned_symbol(*self.sym_stack.last().unwrap(), &c.name, &c.range);
         if let Some(sym) = sym {
-            self._check_model(session, sym.unwrap_class_key());
             let old_noqa = session.current_noqa.clone();
+            // Before `check_model`, so that a `# noqa` on the class also silences the model checks
             session.current_noqa = session.st().get_noqas(sym).clone();
+            self.check_model(session, sym.unwrap_class_key());
             self.sym_stack.push(sym);
             self.validate_body(session, &c.body);
             self.sym_stack.pop();
@@ -374,7 +377,7 @@ impl PythonValidator {
         self.validate_body(session, &stmt_with.body);
     }
 
-    fn _check_model(&mut self, session: &mut SessionInfo, class: ClassKey) {
+    fn check_model(&mut self, session: &mut SessionInfo, class: ClassKey) {
         let Some(model_data) = session.st()[class]._model.as_ref() else {
             return;
         };
@@ -628,6 +631,7 @@ impl PythonValidator {
                 }
             }
         }
+        self.check_model_order(session, class, maybe_from_module);
         // Check name for shadowing warning
         let Some(model) = session.model_mgr().get_model_key(&model_name) else {
             return;
@@ -684,6 +688,18 @@ impl PythonValidator {
                     }
                 }
             }
+        }
+    }
+
+    fn check_model_order(&mut self, session: &mut SessionInfo, class: ClassKey, maybe_from_module: Option<ModuleKey>) {
+        let order_symbols = session.st().get_symbol(class.into(), (&[], &["_order"]), u32::MAX);
+        for order_symbol in order_symbols {
+            let Some(order_string) = session.st().evaluations(order_symbol).into_iter().flatten()
+                .find_map(|eval| eval.value.as_ref()?.as_string_literal().cloned())
+            else {
+                continue;
+            };
+            self.diagnostics.extend(order::OrderValidator::validate(session, class.into(), maybe_from_module, &order_string));
         }
     }
 

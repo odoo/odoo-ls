@@ -1,15 +1,11 @@
 use std::fs;
 use std::path::Path;
 
-use lsp_types::{
-    PartialResultParams, SemanticTokenModifier, SemanticTokenType, SemanticTokensParams,
-    SemanticTokensResult, TextDocumentIdentifier, WorkDoneProgressParams,
-};
-use odoo_ls_server::core::file_mgr::FileMgr;
-use odoo_ls_server::core::odoo::Odoo;
-use odoo_ls_server::features::semantic_tokens::SemanticTokensFeature;
+use lsp_types::{SemanticTokenModifier, SemanticTokenType};
 use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::PathSanitizer;
+
+use crate::common::{semantic_tokens, Fixture, Tok};
 
 const CLASS: SemanticTokenType = SemanticTokenType::CLASS;
 const FUNCTION: SemanticTokenType = SemanticTokenType::FUNCTION;
@@ -21,7 +17,8 @@ const PROPERTY: SemanticTokenType = SemanticTokenType::PROPERTY;
 const DECLARATION: SemanticTokenModifier = SemanticTokenModifier::DECLARATION;
 const STATIC: SemanticTokenModifier = SemanticTokenModifier::STATIC;
 
-/// Semantic tokens of the Python files of `module_semantic_tokens`. Starting a server with Odoo
+/// Semantic tokens of the Python files of `module_semantic_tokens`, and of the `_order` scenarios of
+/// `module_for_diagnostics`. Starting a server with Odoo
 /// is expensive, so everything shares one setup: the `check_*` functions below are ordinary
 /// functions, one per family of tokens, and each file is requested exactly once — like a client.
 pub fn test_semantic_tokens_python(mut session: SessionInfo) {
@@ -32,6 +29,9 @@ pub fn test_semantic_tokens_python(mut session: SessionInfo) {
     let manifest = TokenFile::load(&mut session, &module.join("__manifest__.py").sanitize());
 
     let calls = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_calls.py").sanitize());
+
+    let order_source = Fixture::open(&mut session, &module.parent().unwrap().join("module_for_diagnostics").join("models").join("model_order.py").sanitize());
+    let order = TokenFile::of(&order_source, &mut session);
 
     // Loaded last: an offset landing inside one of its multi-byte characters panics
     let non_ascii = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_non_ascii.py").sanitize());
@@ -54,6 +54,7 @@ pub fn test_semantic_tokens_python(mut session: SessionInfo) {
     check_concatenated_field_path_tokens(&main);
     check_quoted_field_path_tokens(&main);
     check_escaped_field_path_tokens(&main);
+    check_model_order_tokens(&order_source, &order);
     check_non_ascii_concatenated_tokens(&non_ascii);
 }
 
@@ -202,6 +203,39 @@ fn check_escaped_field_path_tokens(main: &TokenFile) {
     check_exact_or_none(main, 95, "other_name", (PROPERTY, &[]));
 }
 
+/// `_order` colours the field of each comma-separated item, not its direction.
+/// `id` is also found inside `owner_id`, so it must be coloured after it, not over it.
+fn check_model_order_tokens(source: &Fixture, order: &TokenFile) {
+    let editor_line = |anchor| source.find_line(anchor) + 1;
+    let editor_line_in = |class, anchor| source.find_line_in(class, anchor) + 1;
+    let fields = editor_line("_order = 'owner_id desc, name, id,'");
+    check(order, fields, "owner_id", Some((PROPERTY, &[])));
+    check(order, fields, "name", Some((PROPERTY, &[])));
+    check(order, fields, "desc", None);
+    // A field split between the parts of `'owner_' 'id'` is not found in the file, so no token
+    let split = editor_line("_order = 'owner_' 'id'");
+    check(order, split, "'owner_'", None);
+    check(order, split, "'id'", None);
+    // `.id` is a property of `owner_record`, so the `id` field of its comodel
+    let with_property = editor_line("_order = 'owner_record.id desc, name'");
+    check(order, with_property, "owner_record", Some((PROPERTY, &[])));
+    check(order, with_property, "id", Some((PROPERTY, &[])));
+    // `owner_name` is a field of the comodel only
+    check(order, editor_line("_order = 'owner_id.owner_name'"), "owner_name", Some((PROPERTY, &[])));
+    // An annotated assignment is coloured like `_order = ...`
+    let annotated = editor_line("_order: str = 'owner_id desc'");
+    check(order, annotated, "owner_id", Some((PROPERTY, &[])));
+    check(order, annotated, "desc", None);
+    // Not a model's `_order`, e.g. a plain class attribute or a local variable in a method
+    check(order, editor_line_in("OrderCheckPlain", "_order = 'owner_id'"), "owner_id", None);
+    check(order, editor_line_in("OrderCheckLocal", "_order = 'owner_id'"), "owner_id", None);
+    // A model name in `_order` is coloured as a model like in any string, except in a model's `_order`
+    let model_name = "_order = 'order_check.owner'";
+    check(order, editor_line_in("OrderCheckPlain", model_name), "'order_check.owner'", Some((CLASS, &[])));
+    check(order, editor_line_in("OrderCheckLocal", model_name), "'order_check.owner'", Some((CLASS, &[])));
+    check(order, editor_line_in("OrderCheckModelName", model_name), "order_check.owner", None);
+}
+
 /// A non-ASCII comment between concatenated parts: no segment may end inside one of its
 /// multi-byte characters, and `other_name` is still coloured on its own line.
 fn check_non_ascii_concatenated_tokens(non_ascii: &TokenFile) {
@@ -248,15 +282,6 @@ fn check_call_context_tokens(calls: &TokenFile) {
     check(calls, 14, "other_name", Some((PROPERTY, &[])));
 }
 
-/// One decoded semantic token: absolute position, and the legend entries its indices name.
-struct Tok {
-    line: u32,
-    start: u32,
-    len: u32,
-    typ: SemanticTokenType,
-    mods: Vec<SemanticTokenModifier>,
-}
-
 /// The semantic tokens of one file, next to its source lines so assertions can name an
 /// identifier instead of a column.
 struct TokenFile {
@@ -267,36 +292,13 @@ struct TokenFile {
 
 impl TokenFile {
     fn load(session: &mut SessionInfo, path: &str) -> TokenFile {
-        let params = SemanticTokensParams {
-            text_document: TextDocumentIdentifier { uri: FileMgr::pathname2uri(path) },
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
-        };
-        let tokens = match Odoo::handle_semantic_tokens(session, params) {
-            Ok(Some(SemanticTokensResult::Tokens(tokens))) => tokens,
-            other => panic!("expected semantic tokens for {path}, got {other:?}"),
-        };
-        // The wire format is delta-encoded and indexes into the legend; decoding through
-        // `legend()` is also what keeps the indices and the legend in sync.
-        let legend = SemanticTokensFeature::legend();
-        let (mut line, mut start) = (0, 0);
-        let decoded = tokens.data.iter().map(|token| {
-            line += token.delta_line;
-            start = if token.delta_line == 0 { start + token.delta_start } else { token.delta_start };
-            Tok {
-                line,
-                start,
-                len: token.length,
-                typ: legend.token_types.get(token.token_type as usize)
-                    .unwrap_or_else(|| panic!("token type {} is not in the legend", token.token_type)).clone(),
-                mods: legend.token_modifiers.iter().enumerate()
-                    .filter(|(bit, _)| token.token_modifiers_bitset & (1u32 << *bit) != 0)
-                    .map(|(_, modifier)| modifier.clone())
-                    .collect(),
-            }
-        }).collect();
+        let tokens = semantic_tokens(session, path);
         let content = fs::read_to_string(path).unwrap_or_else(|error| panic!("unable to read {path}: {error}"));
-        TokenFile { path: path.to_string(), lines: content.lines().map(str::to_string).collect(), tokens: decoded }
+        TokenFile { path: path.to_string(), lines: content.lines().map(str::to_string).collect(), tokens }
+    }
+
+    fn of(fixture: &Fixture, session: &mut SessionInfo) -> TokenFile {
+        TokenFile { path: fixture.path.clone(), lines: fixture.lines.clone(), tokens: semantic_tokens(session, &fixture.path) }
     }
 }
 

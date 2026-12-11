@@ -135,8 +135,9 @@ OLS03012, DiagnosticSetting::Error, "Invalid search domain field: Unknown date g
 */
 OLS03013, DiagnosticSetting::Error, "Invalid search domain field: Invalid dot notation",
 /**
-* In related keyword argument or decorators api.onchange/depends/constrains, the field provided
-* should exist and be able to be resolved from current module
+* In related keyword argument, decorators api.onchange/depends/constrains or an order string (like
+* the `_order` of a model), the field provided should exist and be able to be resolved from current
+* module
 */
 OLS03014, DiagnosticSetting::Error, "Field does not exist on model or not in dependencies",
 /**
@@ -201,6 +202,13 @@ OLS03027, DiagnosticSetting::Error, "Invalid field for operator: 'access'; The f
 * and can break if it's ever made optional or uninstalled. Add it to your manifest's depends.
 */
 OLS03028, DiagnosticSetting::Warning, "'{0}' is only defined through indirect inheritance from module '{1}', which are not declared as a dependency",
+/**
+* An order string, like the `_order` of a model, has a malformed item: an empty item, a `.`
+* without a field before it or a property after it, a property other than `id` on a many2one,
+* a wrong or misplaced keyword, `nulls` without `first` or `last`, or more than one space in
+* `nulls first` or `nulls last`.
+*/
+OLS03029, DiagnosticSetting::Error, "Invalid order: {0}",
 /**
 * Form is no longer available on odoo.tests.common, thus it should not be imported from there.
 */

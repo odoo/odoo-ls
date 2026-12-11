@@ -1,7 +1,6 @@
 use itertools::Itertools;
-use ruff_text_size::TextRange;
 use crate::core::file_mgr::FileMgr;
-use crate::core::odoo::SyncOdoo;
+use crate::core::model::ModelKey;
 use crate::core::symbols::symbol_keys::{ModelSymbolKey, ModuleKey, SourceFileKey, SymbolKey, XmlId, XmlRecordKey};
 use crate::core::symbols::storage::SymbolTable;
 use crate::features::ast_utils::StringContext;
@@ -15,7 +14,7 @@ use crate::core::evaluation_context::{ContextKey, ContextValue};
 use crate::threads::SessionInfo;
 use crate::S;
 
-use super::string_resolution::{resolve_string_in_context, SegmentPick, StringResolution};
+use super::string_resolution::{resolve_string_symbols, SegmentPick, StringResolution};
 use super::type_info::{get_inferred_types, represent_return_types, CallableSignature, TypeInfo};
 
 #[derive(Clone)]
@@ -48,32 +47,14 @@ pub fn build_markdown_description(
     for (index, eval) in evals.iter().enumerate() {
         //search for a constant evaluation like a model name or domain field
         if let Some(expr) = eval.value.as_ref().and_then(EvaluationValue::as_string_literal) {
-            let str = expr.value.to_str();
-            if let Some(SourceFileKey::Module(_)) = file_symbol
-            && file_path.is_some_and(|fp| fp.ends_with("__manifest__.py")) {
-                let mut block = S!("");
-                // If we are in manifest, we check if the string is a module and list the underlying module dependencies
-                if let Some(module_key) = session.sync_odoo.modules.get(str).copied().and_then(|m| m.upgrade(session.st())) {
-                    let module = &session.st()[module_key];
-                    block += format!("Module: {}", module.name).as_str();
-                    let dependencies = module.get_all_depends();
-                    if !dependencies.is_empty() {
-                        block += "  \n***  \nDependencies:  \n";
-                        block += &dependencies.iter().map(|dep| format!("- {}", dep)).join("  \n");
-                    }
-                }
-                blocks.push(block);
-                continue;
-            }
-            let from_module = file_symbol.and_then(|fs| session.st().find_module(fs));
-            if let (Some(string_ctx_val), Some(file_sym), Some(offset)) = (string_ctx, file_symbol, offset){
-                let special_string_syms: Vec<SymbolKey> = match resolve_string_in_context(session, file_sym, expr, string_ctx_val, SegmentPick::Cursor(offset)) {
-                    Some(StringResolution::Members(members)) => members.into_iter().map(|(sym, _)| sym).collect(),
-                    // Models are described below, like any model name string
-                    _ => vec![],
-                };
-                // Inject `base_attr` to get descriptor type on follow_ref in features
-                if !special_string_syms.is_empty() {
+            let resolution = match (file_symbol, file_path, offset) {
+                (Some(file_sym), Some(path), Some(offset)) => resolve_string_symbols(session, file_sym, path, expr, string_ctx.as_ref(), SegmentPick::Cursor(offset)),
+                _ => None,
+            };
+            match resolution {
+                Some(StringResolution::Members(members)) => {
+                    let special_string_syms: Vec<SymbolKey> = members.into_iter().map(|(sym, _)| sym).collect();
+                    // Inject `base_attr` to get descriptor type on follow_ref in features
                     inject_base_attr(session, &special_string_syms);
                     // restart with replacing current index evaluation with field evaluations
                     let st = &session.sync_odoo.symbol_table;
@@ -82,77 +63,32 @@ pub fn build_markdown_description(
                         .chain(evals.iter().take(index).cloned())
                         .chain(evals.iter().skip(index + 1).cloned())
                         .collect();
-                    let r = build_markdown_description(session, file_symbol, file_path, &string_domain_fields_evals, string_ctx, Some(offset));
+                    let r = build_markdown_description(session, file_symbol, file_path, &string_domain_fields_evals, string_ctx, offset);
                     // remove the injected `base_attr` context value
                     remove_base_attr(session, &special_string_syms);
                     return r;
                 }
-            }
-            let mut string_handled = false;
-            if let Some(model) = session.model_mgr().get_model_key(str) {
-                let model_main_syms = session.model_mgr()[model].get_main_symbols(session, from_module);
-                let mut block = S!("");
-                for model_main_sym in model_main_syms {
-                    match model_main_sym {
-                        ModelSymbolKey::Class(class_key) => {
-                            let model_sym: SymbolKey = class_key.into();
-                            let st = &session.sync_odoo.symbol_table;
-                            if let Some(main_class_module) = st.find_module(model_sym) {
-                                block += format!("Model in {}: {}", st[main_class_module].name, st.repr(model_sym)).as_str();
-                                if let Some(doc_string) = st.doc_string(model_sym) {
-                                    block = block + "  \n***  \n" + doc_string;
-                                }
-                                block += "  \n***  \n";
-                                block += &session.model_mgr()[model].all_model_classes_dependencies(session, from_module)
-                                    .filter_map(|(sym, needed_module)| {
-                                        if model_sym == sym {
-                                            None // Skip main_class
-                                        } else {
-                                            let module = st.find_module(sym).unwrap();
-                                            Some((st[module].name.clone(), needed_module))
-                                        }
-                                    }).unique_by(|(name, _)| name.clone())
-                                    .sorted_by(|x, y| {
-                                        if x.1.is_none() && y.1.is_some() {
-                                            std::cmp::Ordering::Less
-                                        } else if x.1.is_some() && y.1.is_none() {
-                                            std::cmp::Ordering::Greater
-                                        } else {
-                                            x.0.cmp(&y.0)
-                                        }
-                                    })
-                                    .map(|(mod_name, needed_module)| {
-                                        match needed_module {
-                                            Some(module) => format!("inherited in {} (require {}){}", mod_name, module, get_line_break(session)),
-                                            None => format!("inherited in {}{}", mod_name, get_line_break(session))
-                                        }
-                                    }).collect::<String>();
-                            }
-                        },
-                            ModelSymbolKey::XmlRecord(xml_key) => {
-                            if let Some(xml_block) = format_xml_record_block(session, xml_key) {
-                                blocks.push(xml_block);
-                            }
-                        }
+                Some(StringResolution::Model(model)) => {
+                    let from_module = file_symbol.and_then(|fs| session.st().find_module(fs));
+                    blocks.extend(format_model_blocks(session, from_module, model));
+                    continue;
+                }
+                Some(StringResolution::XmlId(xml_ids)) => {
+                    let record_blocks: Vec<String> = xml_ids.into_iter().filter_map(|xml_id| match xml_id {
+                        XmlId::XmlRecord(record_key) => format_xml_record_block(session, record_key),
+                        _ => None,
+                    }).collect();
+                    // Only records are described: another XML id, e.g. a menu item, is described as a `str`
+                    if !record_blocks.is_empty() {
+                        blocks.extend(record_blocks);
+                        continue;
                     }
                 }
-                if !block.is_empty() {
-                    blocks.push(block);
+                Some(StringResolution::Module(module_key)) => {
+                    blocks.push(format_module_block(session, module_key));
+                    continue;
                 }
-                string_handled = true;
-            }
-            if let Some(file_sym) = file_symbol {
-                let xml_ids = SyncOdoo::get_xml_ids(session, file_sym, str, TextRange::default(), &mut vec![]);
-                for xml_id in xml_ids.iter_valid(session.st()) {
-                    if let XmlId::XmlRecord(record_key) = xml_id
-                        && let Some(xml_block) = format_xml_record_block(session, record_key) {
-                            blocks.push(xml_block);
-                            string_handled = true;
-                        }
-                }
-            }
-            if string_handled {
-                continue;
+                None => {}
             }
         }
         let eval_symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
@@ -384,6 +320,61 @@ fn remove_base_attr(session: &mut SessionInfo, syms: &[SymbolKey]) {
                 }
         }
     }
+}
+
+/// Describe `model`: where it is defined, its doc and the modules that inherit it, as
+/// seen from `from_module`.
+fn format_model_blocks(session: &mut SessionInfo, from_module: Option<ModuleKey>, model: ModelKey) -> Vec<String> {
+    let mut blocks = vec![];
+    let model_main_syms = session.model_mgr()[model].get_main_symbols(session, from_module);
+    let mut block = S!("");
+    for model_main_sym in model_main_syms {
+        match model_main_sym {
+            ModelSymbolKey::Class(class_key) => {
+                let model_sym: SymbolKey = class_key.into();
+                let st = &session.sync_odoo.symbol_table;
+                if let Some(main_class_module) = st.find_module(model_sym) {
+                    block += format!("Model in {}: {}", st[main_class_module].name, st.repr(model_sym)).as_str();
+                    if let Some(doc_string) = st.doc_string(model_sym) {
+                        block = block + "  \n***  \n" + doc_string;
+                    }
+                    block += "  \n***  \n";
+                    block += &session.model_mgr()[model].all_model_classes_dependencies(session, from_module)
+                        .filter(|&(sym, _)| sym != class_key)
+                        .map(|(sym, needed_module)| (st[st.find_module(sym).unwrap()].name.clone(), needed_module))
+                        .unique_by(|(name, _)| name.clone())
+                        .sorted_by(|(name, needed), (other_name, other_needed)| {
+                            (needed.is_some(), name).cmp(&(other_needed.is_some(), other_name))
+                        })
+                        .map(|(mod_name, needed_module)| match needed_module {
+                            Some(module) => format!("inherited in {} (require {}){}", mod_name, module, get_line_break(session)),
+                            None => format!("inherited in {}{}", mod_name, get_line_break(session)),
+                        })
+                        .collect::<String>();
+                }
+            },
+            ModelSymbolKey::XmlRecord(xml_key) => {
+                if let Some(xml_block) = format_xml_record_block(session, xml_key) {
+                    blocks.push(xml_block);
+                }
+            }
+        }
+    }
+    if !block.is_empty() {
+        blocks.push(block);
+    }
+    blocks
+}
+
+fn format_module_block(session: &SessionInfo, module_key: ModuleKey) -> String {
+    let module = &session.st()[module_key];
+    let mut block = format!("Module: {}", module.name);
+    let dependencies = module.get_all_depends();
+    if !dependencies.is_empty() {
+        block += "  \n***  \nDependencies:  \n";
+        block += &dependencies.iter().map(|dep| format!("- {}", dep)).join("  \n");
+    }
+    block
 }
 
 fn format_xml_record_block(session: &SessionInfo, xml_record_key: XmlRecordKey) -> Option<String> {

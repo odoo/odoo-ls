@@ -36,15 +36,17 @@ use crate::{
         test_ext_symbols_completion, test_import_completion_with_normalized_name, test_init_storage_kwarg_method_completion,
         test_lambda_is_not_a_member, test_list_element_completion, test_magic_field_comodel_completion,
         test_object_members_completion, test_selection_field_method_completion,
+        test_order_completion_annotated, test_order_completion_by_word, test_order_completion_outside_model,
+        test_order_completion_with_escape,
     },
     test_controller::{test_request_env_definition, test_request_env_subscript, test_request_type_hover},
     test_env_attributes::{test_env_attributes_resolve, test_env_user_through_variable_resolves},
     test_env_subscript::test_env_subscript_after_getitem_invalidation,
     test_get_symbol::{
         test_csv_quoted_commas, test_csv_ranges_quoted_crlf, test_csv_ranges_quoted_lf, test_csv_ranges_unquoted_crlf,
-        test_csv_ranges_unquoted_lf, test_definition, test_definition_csv,
-        test_hover_inverse_name_o2m, test_hover_on_model_field_and_method, test_hover_on_namespace_and_module,
-        test_lambda_parameter_scoping, test_model_subscription, test_xml_definition, test_xml_hover,
+        test_csv_ranges_unquoted_lf, test_definition, test_definition_csv, test_hover_inverse_name_o2m,
+        test_hover_on_model_field_and_method, test_hover_on_name_strings, test_hover_on_namespace_and_module,
+        test_lambda_parameter_scoping, test_model_order_fields, test_model_subscription, test_xml_definition, test_xml_hover,
     },
     test_hooks::test_search_eval_hook,
     test_inherits_of_mixin::{test_inherits_of_mixin, test_inherits_of_mixin_xml},
@@ -93,6 +95,7 @@ fn test_get_symbol() {
         &test_structure,
         &test_hover_on_model_field_and_method,
         &test_hover_inverse_name_o2m,
+        &test_hover_on_name_strings,
         &test_hover_on_namespace_and_module,
         &test_definition_csv,
         &test_model_subscription,
@@ -110,6 +113,7 @@ fn test_get_symbol() {
         &test_inherits_of_mixin,
         &test_inherits_of_mixin_xml,
         &test_object_members_on_model,
+        &test_model_order_fields,
     ]);
 }
 
@@ -147,5 +151,9 @@ fn test_features() {
         &test_ext_symbols_completion,
         &test_object_members_completion,
         &test_xml_id_completion,
+        &test_order_completion_with_escape,
+        &test_order_completion_by_word,
+        &test_order_completion_annotated,
+        &test_order_completion_outside_model,
     ]);
 }

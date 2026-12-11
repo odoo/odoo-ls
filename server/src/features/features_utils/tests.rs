@@ -1,6 +1,43 @@
+use std::ops::Range;
+
 use super::field_params::FieldParam;
+use super::order_item::OrderItem;
 use super::special_args::{SpecialArg, special_params_named};
 use crate::odoo_version::OdooVersion;
+
+#[test]
+fn test_split_order() {
+    let order = " name desc,  id ,, partner_id.id nulls last,";
+    let items: Vec<_> = OrderItem::split_order(order).collect();
+    let texts: Vec<_> = items.iter().map(|item| &order[item.start..item.end()]).collect();
+    assert_eq!(texts, [" name desc", "  id ", "", " partner_id.id nulls last", ""]);
+    // Each name with the text at its range, which must be the same
+    let with_text = |(name, range): (&'static str, Range<usize>)| (name, &order[range]);
+    let fields: Vec<_> = items.iter().map(|item| item.field().map(with_text)).collect();
+    assert_eq!(fields, [Some(("name", "name")), Some(("id", "id")), None, Some(("partner_id", "partner_id")), None]);
+    let properties: Vec<_> = items.iter().map(|item| item.property().map(with_text)).collect();
+    assert_eq!(properties, [None, None, None, Some(("id", "id")), None]);
+}
+
+#[test]
+fn test_order_item_keywords() {
+    // `desc` also appears inside the field, and the words are separated by various spaces
+    let order = "name, desc_date  desc nulls\tlast";
+    let keywords: Vec<Vec<_>> = OrderItem::split_order(order)
+        .map(|item| item.keywords().into_iter().map(|(keyword, range)| (keyword, &order[range])).collect())
+        .collect();
+    assert_eq!(keywords, [vec![], vec![("desc", "desc"), ("nulls", "nulls"), ("last", "last")]]);
+}
+
+#[test]
+fn test_order_next_keywords() {
+    assert_eq!(OrderItem::next_keywords(&[]), ["asc", "desc", "nulls"]);
+    assert_eq!(OrderItem::next_keywords(&["DESC"]), ["nulls"]);
+    assert_eq!(OrderItem::next_keywords(&["nulls"]), ["first", "last"]);
+    assert_eq!(OrderItem::next_keywords(&["asc", "Nulls"]), ["first", "last"]);
+    assert!(OrderItem::next_keywords(&["desc", "nulls", "last"]).is_empty());
+    assert!(OrderItem::next_keywords(&["dsc"]).is_empty());
+}
 
 /// Returns the kinds of the special parameters named `name` in `version`, whatever their owner.
 fn kinds(version: OdooVersion, name: &str) -> Vec<SpecialArg> {

@@ -1,7 +1,6 @@
 use std::env;
 use std::path::Path;
 
-use lsp_types::CompletionResponse;
 use odoo_ls_server::core::file_mgr::FileMgr;
 use odoo_ls_server::core::odoo::{Odoo, SyncOdoo};
 use odoo_ls_server::features::completion::CompletionFeature;
@@ -9,14 +8,7 @@ use odoo_ls_server::odoo_version::OdooVersion;
 use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::PathSanitizer;
 
-fn labels(response: Option<CompletionResponse>) -> Vec<String> {
-    let items = match response {
-        Some(CompletionResponse::Array(items)) => items,
-        Some(CompletionResponse::List(list)) => list.items,
-        None => vec![],
-    };
-    items.into_iter().map(|i| i.label).collect()
-}
+use crate::common::{labels, Fixture};
 
 /// `fields.Char(compute="...", depends=["partner_id.disp"])`: the `depends` kwarg should
 /// offer nested-field completion on the last dotted segment, exactly like `related=`.
@@ -284,6 +276,87 @@ pub fn test_magic_field_comodel_completion(mut session: SessionInfo) {
     let character = (text.find(before_cursor).unwrap() + before_cursor.len()) as u32;
     let labels = labels(CompletionFeature::autocomplete(&mut session, file_symbol, file_info, None, line as u32, character));
     assert!(labels.iter().any(|l| l == "login"), "Expected `login` of `res.users` after `{before_cursor}`, got: {:?}", labels);
+}
+
+fn order_fixture(session: &mut SessionInfo) -> Fixture {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join("addons")
+        .join("module_for_diagnostics")
+        .join("models")
+        .join("model_order.py")
+        .sanitize();
+    Fixture::open(session, &path)
+}
+
+/// `_order = "name,\tid"` gets no completion, and no panic.
+/// The escape makes the decoded value one byte shorter than its source, so the cursor cannot be located in it.
+pub fn test_order_completion_with_escape(mut session: SessionInfo) {
+    let file = order_fixture(&mut session);
+    let line = file.find_line(r#"_order = "name,\tid""#);
+    let labels = file.completion_labels(&mut session, file.position_after(line, r#""name,\tid"#));
+    assert!(labels.is_empty(), "Expected no completion in a part with escapes, got: {labels:?}");
+}
+
+/// Completion in `_order = "name desc nulls last, parent_id.id, name.id, id"`.
+/// What is offered depends on the word of the item under the cursor:
+/// the field first, then its direction, then where nulls go.
+pub fn test_order_completion_by_word(mut session: SessionInfo) {
+    let file = order_fixture(&mut session);
+    let line = file.find_line(r#"_order = "name desc nulls last"#);
+    // (text right before the cursor, labels that must be offered, labels that must not)
+    let cases: [(&str, &[&str], &[&str]); 10] = [
+        (r#""na"#, &["name"], &["id", "desc"]),
+        (r#""name "#, &["asc", "desc", "nulls first", "nulls last"], &["name", "id"]),
+        (r#""name d"#, &["desc"], &["asc", "nulls first", "name"]),
+        ("desc ", &["nulls first", "nulls last"], &["asc", "desc", "name"]),
+        ("nulls ", &["first", "last"], &["nulls first", "name"]),
+        ("last, ", &["name", "id"], &["asc", "desc"]),
+        // Right after the closing quote, so outside the string
+        ("id\"", &[], &["name", "id", "asc", "desc"]),
+        // After a many2one and a `.`, only its `id`
+        ("parent_id.", &["id"], &["name", "parent_id", "asc"]),
+        ("parent_id.i", &["id"], &["name", "parent_id"]),
+        // `name` is not a many2one
+        ("name.", &[], &["id", "name"]),
+    ];
+    let mut failures = vec![];
+    for (before_cursor, offered, not_offered) in cases {
+        let labels = file.completion_labels(&mut session, file.position_after(line, before_cursor));
+        let missing: Vec<_> = offered.iter().filter(|label| !labels.iter().any(|l| l == *label)).collect();
+        let unexpected: Vec<_> = not_offered.iter().filter(|label| labels.iter().any(|l| l == *label)).collect();
+        if !missing.is_empty() || !unexpected.is_empty() {
+            failures.push(format!("after `{before_cursor}`: missing {missing:?}, unexpected {unexpected:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "`_order` completion:\n{}", failures.join("\n"));
+}
+
+/// An annotated assignment, e.g. `_order: str = "name, "`, is completed like `_order = ...`
+pub fn test_order_completion_annotated(mut session: SessionInfo) {
+    let file = order_fixture(&mut session);
+    let before_cursor = r#"_order: str = "name, "#;
+    let labels = file.completion_labels(&mut session, file.position_after(file.find_line(before_cursor), before_cursor));
+    for label in ["name", "id"] {
+        assert!(labels.iter().any(|l| l == label), "Expected `{label}` after `{before_cursor}`, got: {labels:?}");
+    }
+}
+
+/// `_order = "name "` outside the body of a model class is not the model's `_order`.
+/// It gets no completion, neither in a class that is not a model nor as a local variable in a method.
+pub fn test_order_completion_outside_model(mut session: SessionInfo) {
+    let file = order_fixture(&mut session);
+    let before_cursor = r#"_order = "name "#;
+    let mut failures = vec![];
+    for class in ["OrderCheckPlain", "OrderCheckLocal"] {
+        let line = file.find_line_in(class, before_cursor);
+        let labels = file.completion_labels(&mut session, file.position_after(line, before_cursor));
+        if !labels.is_empty() {
+            failures.push(format!("{class}: expected no completion, got: {labels:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "`_order` completion outside a model:\n{}", failures.join("\n"));
 }
 
 /// `import ｏ|ｓ`: the AST holds the NFKC-normalized name `os`, so the typed prefix must be read up
