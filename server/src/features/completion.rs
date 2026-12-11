@@ -7,7 +7,7 @@ use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
 use crate::core::evaluation_utils::DeepFieldEvalWalker;
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::import_resolver;
-use crate::core::odoo::SyncOdoo;
+use crate::core::{odoo::SyncOdoo, python_utils};
 use crate::core::selection::{self, MergedSelection, SelectionValue};
 use crate::core::python_odoo_builder::ACCESS_OPERATOR_OPTIONS;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
@@ -54,6 +54,7 @@ pub enum ExpectedType {
     RECORD_VALUES_LIST(ModelSymbolKey), // A list (or values directly for Backwards compatibility) of field values of the model for `create`
     MODEL_FIELD(ModelSymbolKey), // A field of the model, like the keys of the values given to `write({'name': 'x'})`
     SELECTION_VALUE(ModelSymbolKey, OYarn), // A value of the Selection field at a path of the model, like in `write({'state': 'draft'})` or `[('partner_id.state', '=', 'draft')]`
+    SELECTION_DEFAULT(Vec<SelectionValue>), // The default of a Selection field, one of the values of its call, like in `fields.Selection([...], default='draft')`
 }
 
 pub struct CompletionFeature;
@@ -180,14 +181,20 @@ fn complete_delete_stmt(session: &mut SessionInfo<'_>, file: SourceFileKey, stmt
     complete_expr( target, session, file, offset, false, &[])
 }
 
-/// Returns the expected types of `assigned_value`, from the name of `target`, e.g. model names
-/// for `_inherit`.
+/// Returns the expected types of `assigned_value` in an assignment to `target`, e.g. model names
+/// for `_inherit[s]`, `_order` values, and assigning to Selection fields.
 fn expected_types_of_target(
     session: &mut SessionInfo,
     file: SourceFileKey,
     target: &Expr,
     assigned_value: &Expr,
 ) -> Vec<ExpectedType> {
+    // A value of the field the target is, e.g. `rec.state = '`
+    if let Expr::Attribute(attribute) = target
+        && assigned_value.is_string_literal_expr()
+    {
+        return selection_value_expected_types(session, file, target, attribute.attr.as_str(), false);
+    }
     let Some(target_name) = target.as_name_expr() else {
         return vec![];
     };
@@ -569,11 +576,55 @@ fn complete_yield(session: &mut SessionInfo, file: SourceFileKey, expr_yield: &E
 }
 
 fn complete_compare(session: &mut SessionInfo, file: SourceFileKey, expr_compare: &ruff_python_ast::ExprCompare, offset: usize, is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
-    if offset > expr_compare.first_operand().range().start().to_usize() && offset <= expr_compare.first_operand().range().end().to_usize() {
-        return complete_expr( expr_compare.first_operand(), session, file, offset, is_param, expected_type);
+    let (index, operand) = expr_compare.operands.iter().enumerate().find(|(_, operand)| {
+        offset > operand.range().start().to_usize() && offset <= operand.range().end().to_usize()
+    })?;
+    // A value of the field it is compared to, e.g. `rec.state == '`, or values with `in`
+    if matches!(operand, Expr::StringLiteral(_) | Expr::List(_) | Expr::Tuple(_) | Expr::Set(_))
+        && let Some((field, attribute, _)) = python_utils::compared_attribute(expr_compare, index)
+    {
+        let value_types = selection_value_expected_types(session, file, &expr_compare.operands[field], attribute.attr.as_str(), is_param);
+        if !value_types.is_empty() {
+            return complete_expr(operand, session, file, offset, is_param, &value_types);
+        }
     }
-    let expr = expr_compare.comparators().iter().find(|expr| offset > expr.range().start().to_usize() && offset <= expr.range().end().to_usize())?;
-    complete_expr( expr, session, file, offset, is_param, expected_type)
+    complete_expr(operand, session, file, offset, is_param, expected_type)
+}
+
+/// Returns the expected types of a value of the field `field_name` the attribute `attribute`
+/// reads, one per model it is read on, e.g. two for a record of either of two models.
+fn selection_value_expected_types(
+    session: &mut SessionInfo,
+    file: SourceFileKey,
+    attribute: &Expr,
+    field_name: &str,
+    is_param: bool,
+) -> Vec<ExpectedType> {
+    attribute_models(session, file, attribute, is_param)
+        .into_iter()
+        .map(|model| ExpectedType::SELECTION_VALUE(model, oyarn!("{}", field_name)))
+        .collect()
+}
+
+/// Returns the models the attribute `attribute` is read on, evaluated where it is written,
+/// e.g. the model of `rec` in `rec.state`, or both models for a record of either of two models.
+fn attribute_models(
+    session: &mut SessionInfo,
+    file: SourceFileKey,
+    attribute: &Expr,
+    is_param: bool,
+) -> Vec<ModelSymbolKey> {
+    let scope = get_and_build_scope(session, file, attribute.range().start().to_u32(), is_param);
+    let evaluations = Evaluation::eval_from_ast(
+        session,
+        attribute,
+        scope,
+        &attribute.range().start(),
+        false,
+        &mut vec![],
+    )
+    .0;
+    features_utils::models_of_members(session, &evaluations)
 }
 
 fn complete_decorator_call(
@@ -678,7 +729,7 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
         if let Some(special_expected_type) =
             SpecialArg::classify_call_argument(session, callable_sym, param, keyword_name).and_then(
                 |special_arg| {
-                    expected_type_of(session, special_arg, model, callable_sym, expr_call)
+                    expected_type_of(session, special_arg, model, callable_sym, expr_call, scope)
                 },
             )
         {
@@ -708,13 +759,14 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
 }
 
 /// Returns the expected type of a string in the special argument `special_arg` of `callable_sym`,
-/// called on `model`.
+/// called on `model`. `scope` is where `expr_call` is.
 fn expected_type_of(
-    session: &SessionInfo,
+    session: &mut SessionInfo,
     special_arg: SpecialArg,
     model: Option<ModelSymbolKey>,
     callable_sym: SymbolKey,
     expr_call: &ruff_python_ast::ExprCall,
+    scope: SymbolKey,
 ) -> Option<ExpectedType> {
     match special_arg {
         SpecialArg::Domain => model.map(|model| ExpectedType::DOMAIN(model.into())),
@@ -730,6 +782,9 @@ fn expected_type_of(
                 .map(|comodel_name| ExpectedType::EXTERNAL_FIELD(Sy!(comodel_name.to_string())))
         }
         SpecialArg::Field(FieldParam::ModelMethod) => Some(ExpectedType::METHOD_NAME),
+        SpecialArg::Field(FieldParam::SelectionDefault) => Some(ExpectedType::SELECTION_DEFAULT(
+            selection::call_values(session, &expr_call.arguments, scope),
+        )),
         SpecialArg::RecordValuesList => model.map(ExpectedType::RECORD_VALUES_LIST),
         SpecialArg::RecordValues => model.map(ExpectedType::RECORD_VALUES),
         SpecialArg::XmlId(model) => Some(ExpectedType::XML_ID(model.map(OYarn::from))),
@@ -941,18 +996,11 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             ExpectedType::SELECTION_VALUE(model, path) => {
                 // The values known, even when they aren't all known
                 if let Some(selection) = MergedSelection::from_field_path(session, *model, path, current_module) {
-                    for SelectionValue(key, label) in selection.values {
-                        items.push(CompletionItem {
-                            label: key.to_string(),
-                            kind: Some(lsp_types::CompletionItemKind::ENUM_MEMBER),
-                            label_details: Some(CompletionItemLabelDetails {
-                                detail: None,
-                                description: Some(label.to_string()),
-                            }),
-                            ..Default::default()
-                        });
-                    }
+                    items.extend(selection.values.iter().map(selection_value_item));
                 }
+            }
+            ExpectedType::SELECTION_DEFAULT(values) => {
+                items.extend(values.iter().map(selection_value_item));
             }
         }
     }
@@ -1113,6 +1161,19 @@ fn domain_value_type(
             ))
         }
         _ => None,
+    }
+}
+
+/// Returns the completion item of a Selection value: its key, with its label.
+fn selection_value_item(SelectionValue(key, label): &SelectionValue) -> CompletionItem {
+    CompletionItem {
+        label: key.to_string(),
+        kind: Some(lsp_types::CompletionItemKind::ENUM_MEMBER),
+        label_details: Some(CompletionItemLabelDetails {
+            detail: None,
+            description: Some(label.to_string()),
+        }),
+        ..Default::default()
     }
 }
 

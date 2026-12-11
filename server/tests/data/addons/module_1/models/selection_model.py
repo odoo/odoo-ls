@@ -1,6 +1,6 @@
 from odoo import fields, models
 
-from .selection_constants import IMPORTED_STATES
+from .selection_constants import IMPORTED_KEY, IMPORTED_STATES
 
 STATES = [("draft", "Draft"), ("done", "Done")]
 
@@ -18,6 +18,8 @@ class SelectionModel(models.Model):
     non_string_key = fields.Selection([(1, "One")])
     reference = fields.Reference(selection=[("res.partner", "Partner")])
     parent_id = fields.Many2one("pygls.tests.selection_model")
+    literal_default = fields.Selection([("a", "A"), ("b", "B")], default="a")
+    constant_default = fields.Selection(STATES, default="draft")
 
     def _get_values(self):
         return [("a", "A")]
@@ -36,8 +38,50 @@ class SelectionModel(models.Model):
         self.search([("parent_id.literal", "!=", "a")])
         self.search([("literal", "ilike", "a")])
 
+    def _compare_values(self):
+        # The values of the Selection fields compared or assigned
+        is_literal = self.literal == "a"
+        is_keyword = "a" == self.keyword
+        is_in = self.literal in ("a", "a")
+        is_parent = self.parent_id.literal != "a"
+        is_less = self.literal < "a"
+        self.literal = "a"
+        self.parent_id.keyword = "a"
+
 
 class SelectionModelExtension(models.Model):
     _inherit = "pygls.tests.selection_model"
 
-    literal = fields.Selection(selection_add=[("c", "C"), ("a",)])
+    literal = fields.Selection(selection_add=[("c", "C"), ("a",)], default="c")
+    keyed = fields.Selection([(IMPORTED_KEY, "Imported key")])
+
+    def _compare_union(self, use_partner):
+        # A record of one of two models, only one of which has the field
+        record = self.env["res.partner"] if use_partner else self
+        is_union = record.literal == "a"
+
+
+class StateMixin:
+    # A plain class, not a model, declaring a Selection field
+    state = fields.Selection([("draft", "Draft")])
+
+    def _is_draft(self):
+        return self.state == "draft"
+
+
+class SelectionOther(models.Model):
+    _name = "pygls.tests.selection_other"
+    _description = "A second model with a Selection field of the same name"
+
+    literal = fields.Selection([("x", "X")])
+    selection_id = fields.Many2one("pygls.tests.selection_model")
+
+    def _compare_both(self, flag):
+        # A record of either of two models, both of which have the field
+        record = self if flag else self.selection_id
+        is_both = record.literal == "x"
+        is_both_second = record.literal == "b"
+        is_both_in = record.literal in ("x", "b")
+        # A call on a record of either of two models
+        record.write({"literal": "x"})
+        record.search([("literal", "=", "x")])
