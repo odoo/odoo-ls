@@ -69,8 +69,7 @@ impl VariableSymbol {
     pub fn get_relational_model(target: VariableKey, session: &mut SessionInfo, from_module: Option<ModuleKey>) -> Vec<ModelSymbolKey> {
         let variable_symbol = &session.st()[target]; // former method taking self
         let evaluations = variable_symbol.evaluations.clone();
-        for eval in evaluations.iter() {
-            let symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
+        for symbol in Evaluation::get_symbols(session, &evaluations) {
             let parent: SymbolKey = session.st()[target].parent().into();
             // To be able to follow related fields, we need to have the base_attr set in order to find the __get__ hook in next_refs
             // we update the context here for the case where we are coming from a decorator for example.

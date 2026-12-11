@@ -24,11 +24,11 @@ pub enum FieldParam {
 }
 
 impl FieldParam {
-    /// Whether `string` is in the correct expected position in the `value` expression.
+    /// Whether `string` is in the correct expected position in the `arg_value` expression.
     /// e.g. for `depends=['partner_id']`, the string `'partner_id'` is in the correct position.
-    pub(super) fn is_in_value(self, value: &Expr, string: &ExprStringLiteral) -> bool {
+    pub(super) fn is_in_value(self, arg_value: &Expr, string: &ExprStringLiteral) -> bool {
         match self {
-            FieldParam::Depends => match value {
+            FieldParam::Depends => match arg_value {
                 Expr::List(list) => list.elts.iter().any(|item| item.range() == string.range),
                 Expr::Tuple(tuple) => tuple.elts.iter().any(|item| item.range() == string.range),
                 _ => false,
@@ -36,7 +36,7 @@ impl FieldParam {
             // Otherwise the value is the string itself,
             // so the items of e.g. `selection=[('key', 'Label')]` are not matched
             _ => {
-                matches!(value, Expr::StringLiteral(value_string) if value_string.range == string.range)
+                matches!(arg_value, Expr::StringLiteral(value_string) if value_string.range == string.range)
             }
         }
     }

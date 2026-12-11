@@ -234,6 +234,82 @@ pub fn test_call_argument_completion(mut session: SessionInfo) {
     assert!(failures.is_empty(), "call argument completion:\n{}", failures.join("\n"));
 }
 
+/// The special arguments of a call on a record of either of two models are completed on both: the
+/// field names of `write` and `create`, the fields of a domain and of `order`. `second_only` is a field
+/// of the second model only, and `name` a field of both, offered once.
+pub fn test_call_argument_two_models_completion(mut session: SessionInfo) {
+    let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
+    let test_file = test_addons_path.join("module_1").join("models").join("two_models.py").sanitize();
+    let content = std::fs::read_to_string(&test_file).expect("Test file does not exist");
+
+    let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+        panic!("Failed to get file symbol");
+    };
+    let mut complete = |before_cursor: &str| {
+        let (line, text) = content.lines().enumerate().find(|(_, text)| text.contains(before_cursor)).unwrap();
+        let character = (text.find(before_cursor).unwrap() + before_cursor.len()) as u32;
+        labels(CompletionFeature::autocomplete(&mut session, file_symbol, file_info, None, line as u32, character))
+    };
+
+    let mut failures = vec![];
+    // (text right before the cursor, labels that must be offered)
+    let cases: [(&str, &[&str]); 4] = [
+        (r#"record.write({"name": False, "second_only"#, &["second_only"]),
+        (r#"record.create([{"second_only"#, &["second_only"]),
+        (r#"record.search([("second_only"#, &["second_only"]),
+        (r#"record.search([], order="second_only"#, &["second_only"]),
+    ];
+    for (before_cursor, offered) in cases {
+        let labels = complete(before_cursor);
+        let missing: Vec<_> = offered.iter().filter(|label| !labels.iter().any(|l| l == *label)).collect();
+        if !missing.is_empty() {
+            failures.push(format!("after `{before_cursor}`: missing {missing:?}"));
+        }
+    }
+    // A field of both models, once
+    let before_cursor = r#"record.write({"name"#;
+    let count = complete(before_cursor).iter().filter(|label| *label == "name").count();
+    if count != 1 {
+        failures.push(format!("after `{before_cursor}`: `name` offered {count} times"));
+    }
+    assert!(failures.is_empty(), "call argument completion on two models:\n{}", failures.join("\n"));
+}
+
+/// An expression as an item of a domain, e.g. `self.search([self._complete_both(flag)])`, is completed
+/// as anywhere else: the attributes of `self`, or the names starting with the typed name. It used to
+/// get every name in scope, as no expected type of the domain applied to it.
+pub fn test_domain_item_expression_completion(mut session: SessionInfo) {
+    let test_addons_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
+    let test_file = test_addons_path.join("module_1").join("models").join("two_models.py").sanitize();
+    let content = std::fs::read_to_string(&test_file).expect("Test file does not exist");
+
+    let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+        panic!("Failed to get file symbol");
+    };
+
+    let mut failures = vec![];
+    // (text right before the cursor, labels that must be offered, labels that must not)
+    let cases: [(&str, &[&str], &[&str]); 2] = [
+        // An attribute of `self`, not a name in scope
+        (r#"self.search([self._comp"#, &["_complete_both"], &["record"]),
+        // A name by its prefix, not every name in scope
+        (r#"self.search([flag"#, &["flag"], &["record"]),
+    ];
+    for (before_cursor, offered, not_offered) in cases {
+        let (line, text) = content.lines().enumerate().find(|(_, text)| text.contains(before_cursor)).unwrap();
+        let character = (text.find(before_cursor).unwrap() + before_cursor.len()) as u32;
+        let labels = labels(CompletionFeature::autocomplete(&mut session, file_symbol, file_info, None, line as u32, character));
+        let missing: Vec<_> = offered.iter().filter(|label| !labels.iter().any(|l| l == *label)).collect();
+        let unexpected: Vec<_> = not_offered.iter().filter(|label| labels.iter().any(|l| l == *label)).collect();
+        if !missing.is_empty() || !unexpected.is_empty() {
+            failures.push(format!("after `{before_cursor}`: missing {missing:?}, unexpected {unexpected:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "domain item completion:\n{}", failures.join("\n"));
+}
+
 /// The operators offered in a domain leaf depend on the Odoo version.
 /// e.g. `not =like` and `not =ilike` from saas-18.2
 pub fn test_domain_operator_completion(mut session: SessionInfo) {

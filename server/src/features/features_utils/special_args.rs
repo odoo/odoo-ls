@@ -50,36 +50,36 @@ impl SpecialArg {
             .map(|special_param| special_param.kind)
     }
 
-    /// Whether `string` is in the correct expected position in the `value` expression.
-    pub(super) fn is_in_value(self, value: &Expr, string: &ExprStringLiteral) -> bool {
+    /// Whether `string` is in the correct expected position in the `arg_value` expression.
+    pub(super) fn is_in_value(self, arg_value: &Expr, string: &ExprStringLiteral) -> bool {
         match self {
             // Any string inside the domain, e.g. the field path of a leaf
             SpecialArg::Domain => true,
             // The order is the string itself, not an item of it
             SpecialArg::Order => {
-                matches!(value, Expr::StringLiteral(value_string) if value_string.range == string.range)
+                matches!(arg_value, Expr::StringLiteral(value_string) if value_string.range == string.range)
             }
-            SpecialArg::Field(field_param) => field_param.is_in_value(value, string),
+            SpecialArg::Field(field_param) => field_param.is_in_value(arg_value, string),
             // A key of a dict of values, not a value
             SpecialArg::RecordValuesList | SpecialArg::RecordValues => {
-                self.values_dicts(value).iter().any(|dict| {
+                self.values_dicts(arg_value).iter().any(|dict| {
                     dict.iter_keys().flatten().any(|key| {
                         matches!(key, Expr::StringLiteral(key_string) if key_string.range == string.range)
                     })
                 })
             }
             SpecialArg::XmlId(_) => {
-                matches!(value, Expr::StringLiteral(value_string) if value_string.range == string.range)
+                matches!(arg_value, Expr::StringLiteral(value_string) if value_string.range == string.range)
             }
         }
     }
 
-    /// The dicts of field values in `value`, for `RecordValuesList` and `RecordValues`.
-    pub fn values_dicts(self, value: &Expr) -> Vec<&ExprDict> {
-        let items: Vec<&Expr> = match (self, value) {
+    /// The dicts of field values in `arg_value`, for `RecordValuesList` and `RecordValues`.
+    pub fn values_dicts(self, arg_value: &Expr) -> Vec<&ExprDict> {
+        let items: Vec<&Expr> = match (self, arg_value) {
             (SpecialArg::RecordValuesList, Expr::List(list)) => list.elts.iter().collect(),
             (SpecialArg::RecordValuesList, Expr::ListComp(list_comp)) => vec![&list_comp.elt],
-            (SpecialArg::RecordValuesList | SpecialArg::RecordValues, _) => vec![value],
+            (SpecialArg::RecordValuesList | SpecialArg::RecordValues, _) => vec![arg_value],
             _ => vec![],
         };
         items
@@ -95,11 +95,11 @@ impl SpecialArg {
     pub(super) fn can_be_special_keyword(
         session: &SessionInfo,
         name: &str,
-        value: &Expr,
+        arg_value: &Expr,
         string: &ExprStringLiteral,
     ) -> bool {
         special_params_named(session.sync_odoo.version, name)
-            .any(|special_param| special_param.kind.is_in_value(value, string))
+            .any(|special_param| special_param.kind.is_in_value(arg_value, string))
     }
 }
 

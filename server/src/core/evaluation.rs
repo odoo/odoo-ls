@@ -10,7 +10,7 @@ use crate::core::symbols::symbol_keys::{FunctionKey, KeyValidator, ModelSymbolKe
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::FunctionSymbol;
 use crate::core::python_validator;
-use crate::features::features_utils::SpecialArg;
+use crate::features::features_utils::{model_called_on, SpecialArg};
 use crate::features::references::ReferenceTarget;
 use crate::threads::SessionInfo;
 use crate::{constants::*, Sy};
@@ -32,9 +32,9 @@ use super::symbols::symbol_mgr::SectionIndex;
 pub enum EvaluationValue {
     ANY(), //we don't know what it is, so it can be everything !
     CONSTANT(Box<ruff_python_ast::Expr>), //expr is a literal
-    DICT(Vec<(ruff_python_ast::Expr, ruff_python_ast::Expr)>), //expr is a literal
-    LIST(Vec<ruff_python_ast::Expr>), //expr is a literal
-    TUPLE(Vec<ruff_python_ast::Expr>) //expr is a literal
+    DICT(Vec<(ruff_python_ast::Expr, ruff_python_ast::Expr)>), //exprs pass `is_constant_expr`
+    LIST(Vec<ruff_python_ast::Expr>), //exprs pass `is_constant_expr`
+    TUPLE(Vec<ruff_python_ast::Expr>) //exprs pass `is_constant_expr`
 }
 
 impl EvaluationValue {
@@ -111,6 +111,20 @@ impl EvaluationValue {
             EvaluationValue::TUPLE(t) => Some(t),
             _ => None
         }
+    }
+}
+
+/// Returns whether `expr` is a literal, or a list, tuple or dict holding only literals, at any depth.
+/// e.g.
+/// `[("draft", "Draft")]` is one, `[("draft", name)]` isn't.
+fn is_constant_expr(expr: &Expr) -> bool {
+    match expr {
+        Expr::List(list) => list.elts.iter().all(is_constant_expr),
+        Expr::Tuple(tuple) => tuple.elts.iter().all(is_constant_expr),
+        Expr::Dict(dict) => dict.iter().all(|item| {
+            item.key.as_ref().is_some_and(is_constant_expr) && is_constant_expr(&item.value)
+        }),
+        _ => expr.is_literal_expr(),
     }
 }
 
@@ -615,6 +629,14 @@ impl Evaluation {
         (analyze_result.evaluations, analyze_result.diagnostics)
     }
 
+    /// Returns the symbol of each of `evaluations`, after its hook, see `EvaluationSymbol::get_symbol`.
+    pub fn get_symbols(session: &mut SessionInfo, evaluations: &[Evaluation]) -> Vec<EvaluationSymbolPtr> {
+        evaluations
+            .iter()
+            .map(|evaluation| evaluation.symbol.get_symbol(session, None, &mut vec![], None))
+            .collect()
+    }
+
     pub fn expr_to_value(session: &mut SessionInfo, expr: &Expr, parent: SymbolKey, max_infer: &TextSize, for_annotation: bool, diagnostics: &mut Vec<Diag>) -> Option<EvaluationValue> {
         let (evaluations, eval_diagnostics) = Self::eval_from_ast(
             session, expr, parent, max_infer, for_annotation, &mut vec![]
@@ -704,49 +726,29 @@ impl Evaluation {
             ExprOrIdent::Expr(Expr::EllipsisLiteral(expr)) => {
                 evals.push(Evaluation::new_constant(odoo, ast.expr().clone(), expr.range));
             }
-            ExprOrIdent::Expr(Expr::List(expr)) => {
-                let mut all_values = true;
-                let mut values: Vec<ruff_python_ast::Expr> = Vec::new();
-                for e in expr.elts.iter() {
-                    if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+            ExprOrIdent::Expr(list @ Expr::List(expr)) => {
+                if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+                    for e in expr.elts.iter() {
                         let (_, diags) = Evaluation::eval_from_ast(session, e, parent, max_infer, false, required_dependencies);
                         if is_in_validation {
                             diagnostics.extend(diags);
                         }
                     }
-                    if all_values && e.is_literal_expr() {
-                        values.push(e.clone());
-                    } else {
-                        values = Vec::new();
-                        all_values = false;
-                        if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                            break;
-                        }
-                    }
                 }
-                evals.push(Evaluation::new_list(session.sync_odoo, Some(values), expr.range));
+                let values = is_constant_expr(list).then(|| expr.elts.clone());
+                evals.push(Evaluation::new_list(session.sync_odoo, values, expr.range));
             },
-            ExprOrIdent::Expr(Expr::Tuple(expr)) => {
-                let mut all_values = true;
-                let mut values: Vec<ruff_python_ast::Expr> = Vec::new();
-                for e in expr.elts.iter() {
-                    if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+            ExprOrIdent::Expr(tuple @ Expr::Tuple(expr)) => {
+                if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+                    for e in expr.elts.iter() {
                         let (_, diags) = Evaluation::eval_from_ast(session, e, parent, max_infer, false, required_dependencies);
                         if is_in_validation {
                             diagnostics.extend(diags);
                         }
                     }
-                    if all_values && e.is_literal_expr() {
-                        values.push(e.clone());
-                    } else {
-                        values = Vec::new();
-                        all_values = false;
-                        if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                            break;
-                        }
-                    }
                 }
-                evals.push(Evaluation::new_tuple(session.sync_odoo, Some(values), expr.range));
+                let values = is_constant_expr(tuple).then(|| expr.elts.clone());
+                evals.push(Evaluation::new_tuple(session.sync_odoo, values, expr.range));
             },
             ExprOrIdent::Expr(Expr::Set(expr)) => {
                 evals.push(Evaluation::new_set(odoo, expr.range));
@@ -759,44 +761,24 @@ impl Evaluation {
                     }
                 }
             },
-            ExprOrIdent::Expr(Expr::Dict(expr)) => {
-                let mut all_values = true;
-                let mut values: Vec<(ruff_python_ast::Expr, ruff_python_ast::Expr)> = Vec::new();
-                for dict_item in expr.iter() {
-                    let dict_value = &dict_item.value;
-                    if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
-                        let (_, diags) = Evaluation::eval_from_ast(session, dict_value, parent, max_infer, false, required_dependencies);
-                        if is_in_validation {
-                            diagnostics.extend(diags);
-                        }
-                    }
-                    match dict_item.key.as_ref() {
-                        Some(key) => {
-                            if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
-                                let (_, diags) = Evaluation::eval_from_ast(session, key, parent, max_infer, false, required_dependencies);
-                                if is_in_validation {
-                                    diagnostics.extend(diags);
-                                }
-                            }
-                            if all_values && key.is_literal_expr() && dict_value.is_literal_expr() {
-                                values.push((key.clone(), dict_value.clone()));
-                            } else {
-                                all_values = false;
-                                if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                                    break;
-                                }
-                            }
-                        },
-                        None => {
-                            // do not handle dict unpacking
-                            all_values = false;
-                            if !is_in_validation && session.sync_odoo.evaluation_search.is_none() {
-                                break;
+            ExprOrIdent::Expr(dict @ Expr::Dict(expr)) => {
+                if is_in_validation || session.sync_odoo.evaluation_search.is_some() {
+                    for dict_item in expr.iter() {
+                        // The value, then the key, which dict unpacking doesn't have
+                        for item_expr in std::iter::once(&dict_item.value).chain(dict_item.key.as_ref()) {
+                            let (_, diags) = Evaluation::eval_from_ast(session, item_expr, parent, max_infer, false, required_dependencies);
+                            if is_in_validation {
+                                diagnostics.extend(diags);
                             }
                         }
                     }
                 }
-                evals.push(Evaluation::new_dict(session.sync_odoo, Some(values), expr.range));
+                let values = is_constant_expr(dict).then(|| {
+                    expr.iter()
+                        .filter_map(|dict_item| Some((dict_item.key.clone()?, dict_item.value.clone())))
+                        .collect()
+                });
+                evals.push(Evaluation::new_dict(session.sync_odoo, values, expr.range));
             },
             ExprOrIdent::Expr(Expr::Call(expr)) => {
                 // Check argument expressions for references and diagnostics
@@ -1060,7 +1042,7 @@ impl Evaluation {
                         context.remove(ContextKey::BaseCall);
                     }
                 }
-                diagnostics.extend(Evaluation::process_argument_diagnostics(session, expr, call_argument_diagnostics, base_eval_ptrs.len()));
+                diagnostics.extend(Evaluation::process_argument_diagnostics(session, expr, call_argument_diagnostics, &base_eval_ptrs));
             },
             ExprOrIdent::Expr(Expr::Attribute(expr)) => {
                 let (base_evals, diags) = Evaluation::eval_from_ast(session, &expr.value, parent, max_infer, false, required_dependencies);
@@ -1722,7 +1704,7 @@ impl Evaluation {
         diagnostics
     }
 
-    fn process_argument_diagnostics(session: &SessionInfo, expr_call: &ExprCall, diagnostics: Vec<Vec<Diag>>, _eval_count: usize) -> Vec<Diag> {
+    fn process_argument_diagnostics(session: &SessionInfo, expr_call: &ExprCall, diagnostics: Vec<Vec<Diag>>, callees: &[EvaluationSymbolPtr]) -> Vec<Diag> {
         let mut filtered_diagnostics = vec![];
         //iter through diagnostics and check that each evaluation has the same amount of diagnostics with code OLS01007 or OLS01008 or OLS01010
         let all_same_issues = diagnostics.iter().fold_while(None, |acc, diags| {
@@ -1756,15 +1738,48 @@ impl Evaluation {
             },
             None => {}
         }
-        // // we add the rest of the diagnostics as is
-        for eval_diag in diagnostics {
-            filtered_diagnostics.extend(eval_diag.into_iter().filter(|d| {
+        // The rest come from the special arguments, each checked on the model its callee is called on
+        let rest = diagnostics.into_iter().map(|eval_diag| {
+            eval_diag.into_iter().filter(|d| {
                 d.code() != DiagnosticCode::OLS01007.to_string() &&
                 d.code() != DiagnosticCode::OLS01008.to_string() &&
                 d.code() != DiagnosticCode::OLS01010.to_string()
-            }));
-        }
+            }).collect()
+        }).collect();
+        filtered_diagnostics.extend(Evaluation::diagnostics_on_every_model(session, rest, callees));
         filtered_diagnostics
+    }
+
+    /// Returns the diagnostics that every model the call is on reports, once each: a record of
+    /// either of two models only needs a field of one of them, e.g. `name` in
+    /// `record.write({'name': 'x'})`.
+    /// The callees of one model, e.g. an override and `BaseModel`'s method, are merged.
+    /// Diagnostics are compared by code and range, as a message can name the model.
+    fn diagnostics_on_every_model(session: &SessionInfo, diagnostics: Vec<Vec<Diag>>, callees: &[EvaluationSymbolPtr]) -> Vec<Diag> {
+        let is_same = |a: &Diag, b: &Diag| a.code() == b.code() && a.range() == b.range();
+        // The diagnostics reported on each model, by any of its callees
+        let mut per_model: Vec<(Option<ModelSymbolKey>, Vec<Diag>)> = vec![];
+        for (callee, callee_diagnostics) in callees.iter().zip(diagnostics) {
+            let model = if callee.has_weak() { model_called_on(session, callee.get_weak()) } else { None };
+            match per_model.iter_mut().find(|(known, _)| *known == model) {
+                Some((_, known_diagnostics)) => known_diagnostics.extend(callee_diagnostics),
+                None => per_model.push((model, callee_diagnostics)),
+            }
+        }
+        let mut models = per_model.into_iter().map(|(_, model_diagnostics)| model_diagnostics);
+        let Some(first) = models.next() else {
+            return vec![];
+        };
+        let others = models.collect::<Vec<_>>();
+        let mut kept: Vec<Diag> = vec![];
+        for diagnostic in first {
+            if others.iter().all(|other| other.iter().any(|known| is_same(known, &diagnostic)))
+                && !kept.iter().any(|known| is_same(known, &diagnostic))
+            {
+                kept.push(diagnostic);
+            }
+        }
+        kept
     }
 
     fn validate_domain(session: &mut SessionInfo, model: Option<ModelSymbolKey>, from_module: Option<ModuleKey>, value: &Expr) -> Vec<Diag> {

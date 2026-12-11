@@ -33,6 +33,10 @@ pub fn test_ols03011_search_methods(mut session: SessionInfo) {
         // An override that declares `domain` too
         ("self.search_count([('unknown_declared_field', '=', 'x')])", Some(("OLS03011", "'unknown_declared_field'"))),
         ("self.search_count(domain=[('unknown_declared_kwarg_field', '=', 'x')])", Some(("OLS03011", "'unknown_declared_kwarg_field'"))),
+        // A record of either of two models: a field of one of them is valid, and a field of neither
+        // is reported once
+        ("record.search_count([('parent_id', '=', False)])", None),
+        ("record.search_count([('unknown_union_field', '=', 'x')])", Some(("OLS03011", "'unknown_union_field'"))),
     ];
     let failures = case_failures(&mut session, "search_domain.py", cases);
     assert!(
