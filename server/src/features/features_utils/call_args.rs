@@ -10,6 +10,7 @@ use crate::core::symbols::FunctionSymbol;
 use crate::constants::SymType;
 use crate::core::evaluation::{Evaluation, EvaluationSymbolPtr, EvaluationSymbolWeak};
 use crate::core::evaluation_context::ContextKey;
+use crate::core::selection::{self, MergedSelection};
 use crate::threads::SessionInfo;
 
 use super::api_decorators::{classify_api_decorator, find_decorator_arg_symbols};
@@ -182,6 +183,12 @@ fn resolve_string_argument(
             let Some(model) = model_called_on(session, callable) else {
                 return StringResolutionLookup::NotResolved;
             };
+            if let Some(path) = selection::find_compared_field_path(arg_value, string)
+                && let Some(selection) = MergedSelection::from_field_path(session, model, path.value.to_str(), from_module)
+            {
+                return StringResolution::from_merged_selection(selection, model, path.value.to_str(), string.value.to_str())
+                    .map_or(StringResolutionLookup::NotResolved, StringResolutionLookup::ResolvedWithValue);
+            }
             let fields = field_paths::find_nested_fields(session, model, from_module, string, pick);
             // A string naming no field is the value of a leaf, which can name a model,
             // e.g. `'res.partner'` in `('res_model', '=', 'res.partner')`
@@ -194,19 +201,31 @@ fn resolve_string_argument(
             .and_then(|model| StringResolution::from_members(order::find_order_fields(session, model, from_module, string, pick)))
             .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue),
         SpecialArg::Field(field_param) => {
-            resolve_field_param(session, scope, from_module, string, call_expr, field_param, pick)
+            resolve_field_param(session, scope, from_module, string, call_expr, arg_value, field_param, pick)
                 .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue)
         },
-        SpecialArg::RecordValuesList | SpecialArg::RecordValues => model_called_on(session, callable)
-            .and_then(|model| {
-                StringResolution::from_members(
-                    model_members::find_fields(session, model, from_module, string.value.to_str())
-                        .into_iter()
-                        .map(|symbol| (symbol, string.range))
-                        .collect()
-                )
-            })
-            .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue),
+        SpecialArg::RecordValuesList | SpecialArg::RecordValues => {
+            if let Some(field) = special_arg.try_get_key_from_value(arg_value, string) {
+                // A value naming no Selection value can name a model,
+                // e.g. `'res.partner'` in `{'res_model': 'res.partner'}`
+                return model_called_on(session, callable)
+                    .and_then(|model| {
+                        let selection = MergedSelection::from_field_path(session, model, field.value.to_str(), from_module)?;
+                        StringResolution::from_merged_selection(selection, model, field.value.to_str(), string.value.to_str())
+                    })
+                    .map_or(StringResolutionLookup::NotResolved, StringResolutionLookup::ResolvedWithValue);
+            }
+            model_called_on(session, callable)
+                .and_then(|model| {
+                    StringResolution::from_members(
+                        model_members::find_fields(session, model, from_module, string.value.to_str())
+                            .into_iter()
+                            .map(|symbol| (symbol, string.range))
+                            .collect()
+                    )
+                })
+                .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue)
+        },
         SpecialArg::XmlId(_) => string_resolution::find_xml_id(session, file_symbol, string.value.to_str())
             .map_or(StringResolutionLookup::ResolvedWithoutValue, StringResolutionLookup::ResolvedWithValue),
     }

@@ -64,6 +64,13 @@ fn test_special_params_named() {
         [SpecialArg::Field(FieldParam::Related)]
     );
     assert_eq!(kinds(v19_0, "group_expand"), [model_method]);
+    let selection_values = SpecialArg::Field(FieldParam::SelectionValues);
+    let reference_selection = SpecialArg::Field(FieldParam::ReferenceSelection);
+    assert_eq!(
+        kinds(v19_0, "selection"),
+        [selection_values, reference_selection]
+    );
+    assert_eq!(kinds(v19_0, "selection_add"), [selection_values]);
     // Gated by the version
     assert!(kinds(v19_0, "compute_sql").is_empty());
     assert_eq!(kinds(v19_1, "compute_sql"), [model_method]);

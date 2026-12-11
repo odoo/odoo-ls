@@ -1,4 +1,5 @@
 use ruff_python_ast::{Expr, ExprDict, ExprStringLiteral};
+use ruff_text_size::Ranged;
 
 use crate::core::symbols::storage::{FileContentParent, SymbolTable};
 use crate::core::symbols::symbol_keys::{ClassKey, SymbolKey, VariableKey};
@@ -6,7 +7,10 @@ use crate::odoo_version::OdooVersion;
 use crate::threads::SessionInfo;
 
 use super::field_params::FieldParam;
-use FieldParam::{Comodel, Depends, InverseField, ModelMethod, Related, SelectionDefault};
+use FieldParam::{
+    Comodel, Depends, InverseField, ModelMethod, ReferenceSelection, Related, SelectionDefault,
+    SelectionValues,
+};
 use SpecialArg::{Domain, Field, Order, RecordValues, RecordValuesList, XmlId};
 
 /// A call argument with a special meaning in odoo context, e.g. a domain or a field parameter.
@@ -34,14 +38,20 @@ impl SpecialArg {
         param: Option<VariableKey>,
         keyword_name: Option<&str>,
     ) -> Option<Self> {
-        // A declared parameter belongs to the function declaring it, e.g. `Many2one.__init__`,
-        // a keyword in `**kwargs` to the callable
+        // A method's declared parameter belongs to the function declaring it, e.g. `BaseModel.search`.
+        // A class constructor's parameter belongs to the constructed class, even when its
+        // `__init__` is inherited. A keyword in `**kwargs` belongs to the callable too.
         let (name, owner) = match param {
             Some(param) => {
                 let FileContentParent::Function(function) = session.st()[param].parent() else {
                     return None;
                 };
-                (session.st()[param].name.as_str(), function.into())
+                let owner = if matches!(callable_sym, SymbolKey::Class(_)) {
+                    callable_sym
+                } else {
+                    function.into()
+                };
+                (session.st()[param].name.as_str(), owner)
             }
             None => (keyword_name?, callable_sym),
         };
@@ -60,18 +70,35 @@ impl SpecialArg {
                 matches!(arg_value, Expr::StringLiteral(value_string) if value_string.range == string.range)
             }
             SpecialArg::Field(field_param) => field_param.is_in_value(arg_value, string),
-            // A key of a dict of values, not a value
+            // A key of a dict of values, or the value of a field given by its name
             SpecialArg::RecordValuesList | SpecialArg::RecordValues => {
                 self.values_dicts(arg_value).iter().any(|dict| {
                     dict.iter_keys().flatten().any(|key| {
                         matches!(key, Expr::StringLiteral(key_string) if key_string.range == string.range)
                     })
-                })
+                }) || self.try_get_key_from_value(arg_value, string).is_some() // For selection values
             }
             SpecialArg::XmlId(_) => {
                 matches!(arg_value, Expr::StringLiteral(value_string) if value_string.range == string.range)
             }
         }
+    }
+
+    /// Returns the name of the key in the dict(s) in the expression `arg_value`
+    /// where `string` is the value of that key.
+    /// e.g. `state` for `'draft'` in `write({'state': 'draft'})`
+    pub(super) fn try_get_key_from_value<'a>(
+        self,
+        arg_value: &'a Expr,
+        string: &ExprStringLiteral,
+    ) -> Option<&'a ExprStringLiteral> {
+        self.values_dicts(arg_value)
+            .into_iter()
+            .flat_map(|dict| dict.iter())
+            .find(|item| item.value.range() == string.range)?
+            .key
+            .as_ref()?
+            .as_string_literal_expr()
     }
 
     /// The dicts of field values in `arg_value`, for `RecordValuesList` and `RecordValues`.
@@ -154,7 +181,9 @@ const SPECIAL_PARAMS: &[SpecialParam] = &[
     model_methods(&["update"], "values", RecordValues),
     field_classes(RELATIONAL_FIELDS, "comodel_name", Field(Comodel)),
     field_classes(&["One2many"], "inverse_name", Field(InverseField)),
-    field_classes(&["Selection", "Reference"], "selection", Field(ModelMethod)),
+    field_classes(&["Selection"], "selection", Field(SelectionValues)),
+    field_classes(&["Reference"], "selection", Field(ReferenceSelection)),
+    field_classes(&["Selection"], "selection_add", Field(SelectionValues)),
     field_classes(&["Selection"], "default", Field(SelectionDefault)),
     any_field_class("related", Field(Related)),
     any_field_class("depends", Field(Depends)),

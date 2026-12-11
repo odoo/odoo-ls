@@ -68,6 +68,10 @@ pub fn build_markdown_description(
                     remove_base_attr(session, &special_string_syms);
                     return r;
                 }
+                Some(StringResolution::SelectionValue { label, field, model, .. }) => {
+                    blocks.push(format_selection_value_block(session, expr.value.to_str(), &label, &field, model));
+                    continue;
+                }
                 Some(StringResolution::Model(model)) => {
                     let from_module = file_symbol.and_then(|fs| session.st().find_module(fs));
                     blocks.extend(format_model_blocks(session, from_module, model));
@@ -375,6 +379,18 @@ fn format_module_block(session: &SessionInfo, module_key: ModuleKey) -> String {
         block += &dependencies.iter().map(|dep| format!("- {}", dep)).join("  \n");
     }
     block
+}
+
+/// The hover of the value `key` of the Selection field at the path `field` of `model`.
+/// e.g. "`draft`: Draft", then "Selection value of `state` on `sale.order`"
+fn format_selection_value_block(session: &SessionInfo, key: &str, label: &str, field: &str, model: ModelSymbolKey) -> String {
+    let st = session.st();
+    let model_name = match model {
+        ModelSymbolKey::Class(class) => st[class]._model.as_ref().map(|model| &model.name),
+        ModelSymbolKey::XmlRecord(record) => st.get_declared_model(record),
+    };
+    let on_model = model_name.map(|name| format!(" on `{name}`")).unwrap_or_default();
+    format!("`{key}`: {label}{}Selection value of `{field}`{on_model}", get_line_break(session))
 }
 
 fn format_xml_record_block(session: &SessionInfo, xml_record_key: XmlRecordKey) -> Option<String> {
