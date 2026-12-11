@@ -10,7 +10,7 @@ use crate::features::ast_utils::AstUtils;
 use crate::features::features_utils::OrderItem;
 use crate::threads::SessionInfo;
 
-pub(super) struct OrderValidator<'o> {
+pub(crate) struct OrderValidator<'o> {
     model: ModelSymbolKey,
     maybe_from_module: Option<ModuleKey>,
     order_string: &'o ExprStringLiteral,
@@ -19,7 +19,7 @@ pub(super) struct OrderValidator<'o> {
 }
 
 impl<'o> OrderValidator<'o> {
-    pub(super) fn validate(
+    pub(crate) fn validate(
         session: &mut SessionInfo,
         model: ModelSymbolKey,
         maybe_from_module: Option<ModuleKey>,

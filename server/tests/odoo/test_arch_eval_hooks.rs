@@ -439,6 +439,7 @@ pub fn test_relational_field_hover_shows_comodel(mut session: SessionInfo) {
 
 /// The special parameters of the search methods keep the type they are declared with,
 /// e.g. the `domain` of `search`: no hook replaces it.
+/// The `order` ones are declared `str | None`, which is not evaluated.
 /// Can only be tested on Odoo versions >= 18.1, where these parameters are annotated in `odoo.orm`.
 pub fn test_special_params_keep_declared_type(mut session: SessionInfo) {
     if session.sync_odoo.version < (18, 1) {

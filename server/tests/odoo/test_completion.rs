@@ -333,6 +333,49 @@ pub fn test_order_completion_by_word(mut session: SessionInfo) {
     assert!(failures.is_empty(), "`_order` completion:\n{}", failures.join("\n"));
 }
 
+/// The order of a search method, e.g. `search([], order="name d")`, is completed like `_order`.
+/// It is given by keyword or by position, with the fields of the model searched.
+pub fn test_order_kwarg_completion(mut session: SessionInfo) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join("addons")
+        .join("module_1")
+        .join("models")
+        .join("to_complete.py")
+        .sanitize();
+    let file = Fixture::open(&mut session, &path);
+
+    let mut failures = vec![];
+    // (text right before the cursor, labels that must be offered, labels that must not)
+    let cases: [(&str, &[&str], &[&str]); 8] = [
+        (r#"self.search([], order="na"#, &["name"], &["desc"]),
+        (r#"search([], order="name d"#, &["desc"], &["asc", "name"]),
+        // By position, after a many2one and a `.`
+        (r#"search([], 0, None, "escape_id."#, &["id"], &["name", "escape_id"]),
+        // The fields of the model searched, not of the class the call is in
+        (r#"search_read([], order=""#, &["name"], &["escape_id"]),
+        // Not a search method
+        (r#"with_context(order="na"#, &[], &["name"]),
+        // An override that takes the order in `*args` by position, or in `**kwargs` by keyword.
+        // The base method declares it
+        (r#"_search([], 0, None, "na"#, &["name"], &[]),
+        (r#"_search([], order="na"#, &["name"], &[]),
+        // An override that declares `order` with a default order. The base method marks it
+        (r#"search_read([], None, 0, None, "na"#, &["name"], &[]),
+    ];
+    for (before_cursor, offered, not_offered) in cases {
+        let line = file.find_line(before_cursor);
+        let labels = file.completion_labels(&mut session, file.position_after(line, before_cursor));
+        let missing: Vec<_> = offered.iter().filter(|label| !labels.iter().any(|l| l == *label)).collect();
+        let unexpected: Vec<_> = not_offered.iter().filter(|label| labels.iter().any(|l| l == *label)).collect();
+        if !missing.is_empty() || !unexpected.is_empty() {
+            failures.push(format!("after `{before_cursor}`: missing {missing:?}, unexpected {unexpected:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "`order=` completion:\n{}", failures.join("\n"));
+}
+
 /// An annotated assignment, e.g. `_order: str = "name, "`, is completed like `_order = ...`
 pub fn test_order_completion_annotated(mut session: SessionInfo) {
     let file = order_fixture(&mut session);
