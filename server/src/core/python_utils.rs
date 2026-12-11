@@ -1,21 +1,21 @@
 use ruff_python_ast::{Expr, ExprAttribute, ExprName};
 
 #[derive(Debug, Clone)]
-pub enum AssignTargetType {
-    Name(ExprName),
-    Attribute(ExprAttribute),
+pub enum AssignTargetType<'a> {
+    Name(&'a ExprName),
+    Attribute(&'a ExprAttribute),
 }
 
 #[derive(Debug, Clone)]
-pub struct Assign {
-    pub target: AssignTargetType,
-    pub value: Option<Expr>,
-    pub annotation: Option<Expr>,
+pub struct Assign<'a> {
+    pub target: AssignTargetType<'a>,
+    pub value: Option<&'a Expr>,
+    pub annotation: Option<&'a Expr>,
     pub index: Option<usize>, //If index is set, it means that value is not unpackable, and that the target should be associated to the 'index' element of value
 }
 
-fn _link_tuples(targets: &[Expr], values: &[Expr]) -> Vec<Assign> {
-    let mut res: Vec<Assign> = Vec::new();
+fn _link_tuples<'a>(targets: &'a [Expr], values: &'a [Expr]) -> Vec<Assign<'a>> {
+    let mut res: Vec<Assign<'a>> = Vec::new();
     if targets.len() != values.len() {
         return res;
     }
@@ -25,9 +25,9 @@ fn _link_tuples(targets: &[Expr], values: &[Expr]) -> Vec<Assign> {
             Expr::Subscript(_) => {},
             Expr::Name(expr) => {
                 res.push(Assign {
-                    target: AssignTargetType::Name(expr.clone()),
+                    target: AssignTargetType::Name(expr),
                     annotation: None,
-                    value: Some(values.get(index).unwrap().clone()),
+                    value: Some(values.get(index).unwrap()),
                     index: None,
                 });
             }
@@ -47,9 +47,9 @@ fn _link_tuples(targets: &[Expr], values: &[Expr]) -> Vec<Assign> {
                             match target {
                                 Expr::Name(tar) => {
                                     res.push(Assign {
-                                        target: AssignTargetType::Name(tar.clone()),
+                                        target: AssignTargetType::Name(tar),
                                         annotation: None,
-                                        value: Some(value.clone()),
+                                        value: Some(value),
                                         index: Some(index),
                                     });
                                 }
@@ -75,9 +75,9 @@ fn _link_tuples(targets: &[Expr], values: &[Expr]) -> Vec<Assign> {
                             match target {
                                 Expr::Name(tar) => {
                                     res.push(Assign {
-                                        target: AssignTargetType::Name(tar.clone()),
+                                        target: AssignTargetType::Name(tar),
                                         annotation: None,
-                                        value: Some(value.clone()),
+                                        value: Some(value),
                                         index: Some(index),
                                     });
                                 }
@@ -99,7 +99,7 @@ The assignations stop at 20 assigns. If more values are found, last assign will 
 Ex: for a in [1, 2, 3], return [[("a", None, 1), ("a", None, 2), ("a", None, 3)]]
 for a, b in [(1, 2), (3, 4)], return [[("a", None, 1), ("b", None, 2)], [("a", None, 3), ("b", None, 4)]]
 */
-pub fn unpack_iter_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<&Expr>) -> Vec<Vec<Assign>> {
+pub fn unpack_iter_assign<'a>(targets: &'a [Expr], annotation: Option<&'a Expr>, value: Option<&'a Expr>) -> Vec<Vec<Assign<'a>>> {
     const MAX_ASSIGN: usize = 20;
     let Some(value) = value else { return vec![unpack_assign(targets, annotation, None)]};
     let elts = match value {
@@ -120,7 +120,7 @@ pub fn unpack_iter_assign(targets: &[Expr], annotation: Option<&Expr>, value: Op
     res
 }
 
-pub fn unpack_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<&Expr>) -> Vec<Assign> {
+pub fn unpack_assign<'a>(targets: &'a [Expr], annotation: Option<&'a Expr>, value: Option<&'a Expr>) -> Vec<Assign<'a>> {
     //Given the target, the annotation and the values, return a list of tuples (variable: ExprName, annotation, value)
     //for each variable, associating annotation and value for the right variable
     // Ex: for "a = b = 1", return [("a", None, 1), ("b", , None, 1)]
@@ -130,7 +130,7 @@ pub fn unpack_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<
     // Ex: for "(a, (b, c)) = (1, (2, 3))", return [("a", None, 1), ("b", None, 2), ("c", None, 3)]
     // Ex: for "a, b = b, a = 1, 2" return [("a", None, 1), ("b", None, 2), ("a", None, 2), ("b", None, 1)]
     // Ex: for "a, *b, c, d = 1, 2, 3, 4, 5" return [("a", None, 1), ("b", None, (2, 3)), ("c", None, 4), ("d", None, 5)] //TODO
-    let mut res: Vec<Assign> = Vec::new();
+    let mut res: Vec<Assign<'a>> = Vec::new();
 
     for target in targets {
         match target {
@@ -138,16 +138,16 @@ pub fn unpack_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<
                 match value {
                     Some(value) => {
                         res.push(Assign {
-                            target: AssignTargetType::Attribute(expr.clone()),
-                            annotation: annotation.cloned(),
-                            value: Some(value.clone()),
+                            target: AssignTargetType::Attribute(expr),
+                            annotation,
+                            value: Some(value),
                             index: None,
                         });
                     },
                     None => {
                         res.push(Assign {
-                            target: AssignTargetType::Attribute(expr.clone()),
-                            annotation: annotation.cloned(),
+                            target: AssignTargetType::Attribute(expr),
+                            annotation,
                             value: None,
                             index: None,
                         });
@@ -159,16 +159,16 @@ pub fn unpack_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<
                 match value {
                     Some(value) => {
                         res.push(Assign {
-                            target: AssignTargetType::Name(expr.clone()),
-                            annotation: annotation.cloned(),
-                            value: Some(value.clone()),
+                            target: AssignTargetType::Name(expr),
+                            annotation,
+                            value: Some(value),
                             index: None,
                         });
                     },
                     None => {
                         res.push(Assign {
-                            target: AssignTargetType::Name(expr.clone()),
-                            annotation: annotation.cloned(),
+                            target: AssignTargetType::Name(expr),
+                            annotation,
                             value: None,
                             index: None,
                         });
@@ -200,9 +200,9 @@ pub fn unpack_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<
                         // Annotation and value can be None when evaluation for loop var in arch build and in document symbol
                         Expr::Name(tar) if annotation.is_none() || value.is_some() => {
                             res.push(Assign {
-                                target: AssignTargetType::Name(tar.clone()),
+                                target: AssignTargetType::Name(tar),
                                 annotation: None,
-                                value: value.cloned(),
+                                value,
                                 index: Some(index),
                             });
                         }
@@ -233,9 +233,9 @@ pub fn unpack_assign(targets: &[Expr], annotation: Option<&Expr>, value: Option<
                     match target {
                         Expr::Name(tar) if annotation.is_none() || value.is_some() => {
                             res.push(Assign {
-                                target: AssignTargetType::Name(tar.clone()),
+                                target: AssignTargetType::Name(tar),
                                 annotation: None,
-                                value: value.cloned(),
+                                value,
                                 index: Some(index),
                             });
                         }
