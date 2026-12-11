@@ -1938,6 +1938,9 @@ impl Evaluation {
                 }
                 _ => vec![],
             },
+            Some(special_arg @ (SpecialArg::RecordValuesList | SpecialArg::RecordValues)) => {
+                python_validator::validate_record_values_arg(session, special_arg, model, from_module, arg)
+            }
             // Field class parameters and xml_ids are not validated here
             Some(SpecialArg::Field(_) | SpecialArg::XmlId(_)) | None => vec![],
         }
