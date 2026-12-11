@@ -6,6 +6,7 @@ mod test_buildsteps;
 mod test_cached_property;
 mod test_completion_trigger_kind;
 mod test_delete_dir_while_open;
+mod test_document_symbols;
 mod test_follow_ref;
 mod test_instance_attributes;
 mod test_standalone_file_lifecycle;
@@ -46,6 +47,7 @@ use crate::{
         test_directory_delete_with_nested_open_file_is_not_deferred,
         test_feature_request_on_deleted_open_file_does_not_resurrect_a_phantom_entry,
     },
+    test_document_symbols::test_document_symbols_python,
     test_follow_ref::test_follow_ref,
     test_instance_attributes::{
         test_ext_symbols_on_non_class_targets, test_ext_symbols_removed_after_the_build, test_instance_attributes,
@@ -132,13 +134,16 @@ fn test_buildsteps() {
 }
 
 #[test]
-fn test_completion_trigger_kind() {
+fn test_features() {
     let (odoo, config) = setup_server(false);
     build_once_run_isolated(odoo, config, &[
+        // completion trigger
         &test_comma_trigger_char_returns_nothing,
         &test_comma_position_invoked_still_completes,
         &test_missing_context_behaves_like_invoked,
         &test_dot_trigger_char_still_completes,
+        // document symbols
+        &test_document_symbols_python,
     ]);
 }
 
