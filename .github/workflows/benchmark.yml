@@ -1,0 +1,141 @@
+name: Benchmark
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  benchmark:
+    name: cli run
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    # the x86 runners on Azure hide the CPU instruction counter, the arm ones expose it
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      report: ${{ steps.report.outputs.text }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Find base
+        id: base
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+            echo "sha=$BEFORE" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Read MSRV
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' server/Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      # rust-cache hashes every installed toolchain, and the image's preinstalled stable changes weekly
+      - name: Remove other Rust toolchains
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: rustup toolchain list --quiet | grep -v "^${MSRV}-" | xargs -r -n1 rustup toolchain uninstall
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Restore base binary
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/odools-bench/bin/${{ steps.base.outputs.sha }}-*
+          key: benchmark-bin-${{ runner.arch }}-${{ steps.base.outputs.sha }}
+
+      - name: Checkout Odoo
+        uses: actions/checkout@v6
+        with:
+          repository: odoo/odoo
+          ref: master
+          path: community
+          persist-credentials: false
+
+      - name: Set up perf
+        run: |
+          perf version || { sudo apt-get update -q && sudo apt-get install -y -q "linux-tools-$(uname -r)"; }
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+
+      - name: Benchmark
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: python3 scripts/benchmark.py "$BASE" HEAD --community community --timed-runs 3 --target-dir server/target --report "$RUNNER_TEMP/report.md"
+
+      - name: Report
+        id: report
+        if: ${{ !cancelled() }}
+        run: |
+          [ -f "$RUNNER_TEMP/report.md" ] || exit 0
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          { echo "text<<EOF_REPORT"; cat "$RUNNER_TEMP/report.md"; echo "EOF_REPORT"; } >> "$GITHUB_OUTPUT"
+
+      - name: Save HEAD binary
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/odools-bench/bin/${{ github.sha }}-*
+          key: benchmark-bin-${{ runner.arch }}-${{ github.sha }}
+
+  comment:
+    name: PR comment
+    needs: benchmark
+    # fork PRs get a read-only token
+    if: >-
+      !cancelled() && needs.benchmark.result != 'skipped'
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.benchmark.outputs.report }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker="<!-- odools-benchmark -->"
+          body="$marker
+          ### Benchmark
+
+          ${REPORT:-❌ The benchmark did not finish.}
+
+          [Details]($RUN_URL)"
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body"
+          fi
