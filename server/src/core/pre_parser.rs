@@ -51,7 +51,15 @@ const MAX_PRE_PARSE_WORKERS: usize = 4;
 /// `available_parallelism` is the parallelism available to *this process*: it honours
 /// cgroup quotas and CPU affinity, so this stays sane in containers and CI. It is not a
 /// count of the machine's cores, and half of it is not a count of its physical ones.
+///
+/// `ODOOLS_PRE_PARSE_WORKERS` overrides it; `0` turns pre-parsing off (benchmarks).
 fn n_workers() -> usize {
+    if let Ok(value) = std::env::var("ODOOLS_PRE_PARSE_WORKERS") {
+        match value.parse::<usize>() {
+            Ok(n) => return n.min(MAX_PRE_PARSE_WORKERS),
+            Err(_) => tracing::warn!("ignoring invalid ODOOLS_PRE_PARSE_WORKERS={value:?}"),
+        }
+    }
     std::thread::available_parallelism()
         .map(|n| n.get() / 2)
         .unwrap_or(1)
