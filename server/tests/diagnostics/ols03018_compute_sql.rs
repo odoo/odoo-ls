@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ const MISSING_INIT_STORAGE_LINE: u32 = 9;
 fn reload(session: &mut SessionInfo, path: &str, text: String, version: i32) {
     let event = [TextDocumentContentChangeEvent { range: None, range_length: None, text }];
     FileMgr::update_file_info(session, path, Some(event.as_slice()), Some(version), false);
-    Odoo::update_file_index(session, Path::new(path), "py", false, false);
+    Odoo::update_file_index(session, Path::new(path), "py", false, false, &KeyRemovalToken::for_tests());
 }
 
 /// OLS03018: compute_sql and init_storage name a missing method, only checked from 19.1 and 20.0 on

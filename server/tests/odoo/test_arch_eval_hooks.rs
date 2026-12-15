@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -25,7 +26,7 @@ pub fn test_self_returning_chain_hooks(mut session: SessionInfo) {
     assert!(Path::new(&test_file).exists(), "Test file does not exist: {}", test_file);
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -64,7 +65,7 @@ pub fn test_self_returning_chain_hooks(mut session: SessionInfo) {
     // module_1/models/base_test_models.py (line 23, 0-indexed 22)
     let base_test_file = test_addons_path.join("module_1").join("models").join("base_test_models.py").sanitize();
     let base_file_info = session.file_mgr().get_file_info(&base_test_file).unwrap();
-    let Some(base_file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&base_test_file)) else {
+    let Some(base_file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&base_test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", base_test_file);
     };
     let base_test_model = session.st().get_symbol(base_file_symbol.into(), (&[], &["BaseTestModel"]), u32::MAX);
@@ -89,7 +90,7 @@ pub fn test_registry_hooks(mut session: SessionInfo) {
     let partner_class_name = common::PARTNER_CLASS_NAME(session.sync_odoo.version);
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -126,7 +127,7 @@ pub fn test_ids_and_id_field_hooks(mut session: SessionInfo) {
     let test_file = test_addons_path.join("module_1").join("models").join("arch_eval_hooks_model.py").sanitize();
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -168,7 +169,7 @@ pub fn test_odoo_init_symbol_hooks(mut session: SessionInfo) {
     let odoo_path = Path::new(&odoo_path).sanitize();
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -254,7 +255,7 @@ pub fn test_base_model_env_hook(mut session: SessionInfo) {
     let odoo_path = Path::new(&odoo_path).sanitize();
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -286,7 +287,7 @@ pub fn test_scalar_field_get_hooks(mut session: SessionInfo) {
     let test_file = test_addons_path.join("module_1").join("models").join("arch_eval_hooks_model.py").sanitize();
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -335,7 +336,7 @@ pub fn test_relational_field_get_hooks(mut session: SessionInfo) {
     let partner_class_name = common::PARTNER_CLASS_NAME(session.sync_odoo.version);
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -376,7 +377,7 @@ pub fn test_relational_fields_in_for_unpack(mut session: SessionInfo) {
     let partner_class_name = common::PARTNER_CLASS_NAME(session.sync_odoo.version);
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 
@@ -407,7 +408,7 @@ pub fn test_relational_field_hover_shows_comodel(mut session: SessionInfo) {
     let test_file = test_addons_path.join("module_1").join("models").join("arch_eval_hooks_model.py").sanitize();
 
     let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
-    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file)) else {
+    let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests()) else {
         panic!("Failed to get file symbol for {}", test_file);
     };
 

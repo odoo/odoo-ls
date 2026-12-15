@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -23,7 +24,7 @@ pub fn test_closing_builtins_pyi_keeps_builtins(mut session: SessionInfo) {
 
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: FileMgr::pathname2uri(&builtins_path) },
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         !session.sync_odoo.get_symbol("", (&["builtins"], &["str"]), u32::MAX).is_empty(),
@@ -43,13 +44,13 @@ pub fn test_closing_a_standalone_file_still_releases_its_own_entry(mut session: 
             version: 1,
             text: std::fs::read_to_string(&point_path).unwrap(),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     assert!(!session.sync_odoo.get_symbol(&point_path, (&[], &["Thing"]), u32::MAX).is_empty());
 
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: point_uri },
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         !session.ep_mgr().custom_entry_points().iter().any(|&ep| session.ep_mgr()[ep].path() == point_path),
@@ -101,13 +102,13 @@ pub fn test_closing_an_external_file_drops_its_cache_but_keeps_its_symbols(mut s
             version: 1,
             text: std::fs::read_to_string(&lib_path).unwrap(),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     assert!(session.file_mgr().get_file_info(&lib_path).is_some());
 
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: lib_uri },
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         session.file_mgr().get_file_info(&lib_path).is_none(),

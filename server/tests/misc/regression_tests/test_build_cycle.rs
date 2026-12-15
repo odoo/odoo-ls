@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 
@@ -25,8 +26,8 @@ fn test_build_now_arch_eval_cycle_does_not_overflow() {
         .sanitize();
     let init_path = Path::new(&module_dir).join("__init__.py").sanitize();
 
-    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &module_dir, &init_path);
-    BuildScheduler::process_rebuilds(&mut session, false);
+    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &module_dir, &init_path, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
 
     // Grab the three file symbols. Tree lookup is relative to the entry point's
     // absolute-path tree prefix, so we just ask for the bare file name.
@@ -41,6 +42,7 @@ fn test_build_now_arch_eval_cycle_does_not_overflow() {
     BuildScheduler::invalidate(&mut session, file_a.as_source_file_key().unwrap(), BuildSteps::ARCH_EVAL);
     BuildScheduler::invalidate(&mut session, file_b.as_source_file_key().unwrap(), BuildSteps::ARCH_EVAL);
     BuildScheduler::invalidate(&mut session, file_c.as_source_file_key().unwrap(), BuildSteps::ARCH_EVAL);
+    BuildScheduler::apply_pending_invalidations(&mut session, &KeyRemovalToken::for_tests());
 
     assert_eq!(session.st().build_status(file_a.unwrap_buildable_key(), BuildSteps::ARCH_EVAL), BuildStatus::PENDING);
     assert_eq!(session.st().build_status(file_b.unwrap_buildable_key(), BuildSteps::ARCH_EVAL), BuildStatus::PENDING);

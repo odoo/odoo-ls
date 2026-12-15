@@ -65,6 +65,7 @@ impl PythonArchBuilder {
         })
     }
 
+    /// No symbol key removal allowed.
     pub fn load_arch(&mut self, session: &mut SessionInfo) {
         // symbols change during the build: member lookups can not be cached
         let member_cache = MemberCache::suspend(session);

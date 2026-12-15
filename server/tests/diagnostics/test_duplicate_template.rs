@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::path::PathBuf;
 
 use assert_fs::TempDir;
@@ -81,12 +82,12 @@ fn test_ols05072_duplicate_template() {
             version: 1,
             text: template_xml(duplicated),
         },
-    });
+    }, &KeyRemovalToken::for_tests());
     let change = |session: &mut SessionInfo, version: i32, text: String| {
         Odoo::handle_did_change(session, DidChangeTextDocumentParams {
             text_document: VersionedTextDocumentIdentifier { uri: uri.clone(), version },
             content_changes: vec![TextDocumentContentChangeEvent { range: None, range_length: None, text }],
-        });
+        }, &KeyRemovalToken::for_tests());
     };
 
     change(&mut session, 2, template_xml("module_duplicate_templates.Renamed"));

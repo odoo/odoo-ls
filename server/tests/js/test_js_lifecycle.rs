@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::fs;
 use std::path::PathBuf;
 
@@ -117,7 +118,7 @@ fn write_asset(module: &ChildPath, relative: &str, content: &str) -> String {
 fn did_create(session: &mut SessionInfo, path: &str) {
     Odoo::handle_did_create(session, CreateFilesParams {
         files: vec![FileCreate { uri: FileMgr::pathname2uri(path).to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
 }
 
 fn did_rename(session: &mut SessionInfo, old_path: &str, new_path: &str) {
@@ -126,13 +127,13 @@ fn did_rename(session: &mut SessionInfo, old_path: &str, new_path: &str) {
             old_uri: FileMgr::pathname2uri(old_path).to_string(),
             new_uri: FileMgr::pathname2uri(new_path).to_string(),
         }],
-    });
+    }, &KeyRemovalToken::for_tests());
 }
 
 fn did_delete(session: &mut SessionInfo, path: &str) {
     Odoo::handle_did_delete(session, DeleteFilesParams {
         files: vec![FileDelete { uri: FileMgr::pathname2uri(path).to_string() }],
-    });
+    }, &KeyRemovalToken::for_tests());
 }
 
 fn template_names(session: &SessionInfo, path: &str) -> Vec<String> {
@@ -168,10 +169,10 @@ fn test_asset_events(session: &mut SessionInfo, fixture: &TempDir) {
     let opened_content = "export const opened = () => 2;\n";
     let opened = write_asset(&module, "static/src/opened.js", opened_content);
     let opened_uri = FileMgr::pathname2uri(&opened);
-    Odoo::handle_did_open(session, make_js_open_params(opened_uri.clone(), opened_content));
+    Odoo::handle_did_open(session, make_js_open_params(opened_uri.clone(), opened_content), &KeyRemovalToken::for_tests());
     assert!(has_js_symbol(session, &opened), "didOpen alone must load a new asset into its module");
     assert!(!has_custom_entry(session, &opened), "didOpen must not race the create event to a custom entry point");
-    Odoo::handle_did_close(session, make_js_close_params(opened_uri));
+    Odoo::handle_did_close(session, make_js_close_params(opened_uri), &KeyRemovalToken::for_tests());
 
     // 3. XML too. Driven through `on_new_path` alone, without the `process_rebuilds`
     // that follows it in `handle_did_create`: nothing depends on a file that did not exist, so the
@@ -181,9 +182,9 @@ fn test_asset_events(session: &mut SessionInfo, fixture: &TempDir) {
         "static/src/created.xml",
         "<templates xml:space=\"preserve\">\n    <t t-name=\"module_asset_events.Created\">\n        <div/>\n    </t>\n</templates>\n",
     );
-    Odoo::on_new_path(session, &created_xml);
+    Odoo::on_new_path(session, &created_xml, &KeyRemovalToken::for_tests());
     assert!(has_data_symbol(session, &created_xml), "a created static/src XML asset must be loaded by the hook, not by a module rebuild");
-    BuildScheduler::process_rebuilds(session, false);
+    BuildScheduler::process_rebuilds(session, false, &KeyRemovalToken::for_tests());
 
     // 4. in static/lib the @odoo-module header is what makes a file an asset
     let plain_lib = write_asset(&module, "static/lib/plain.js", "window.plain = 1;\n");
@@ -249,19 +250,19 @@ fn test_component_index_lifecycle(session: &mut SessionInfo, fixture: &TempDir) 
     assert!(has_js_symbol(session, &path), "the component file must load as a module asset");
     assert_eq!(template_names(session, &path), [template], "the parse must fill the component index");
 
-    Odoo::handle_did_open(session, make_js_open_params(uri.clone(), &widget_source(template, "")));
-    Odoo::handle_did_change(session, make_js_change_params(uri.clone(), 2, &widget_source(template, "    setup() {}\n")));
+    Odoo::handle_did_open(session, make_js_open_params(uri.clone(), &widget_source(template, "")), &KeyRemovalToken::for_tests());
+    Odoo::handle_did_change(session, make_js_change_params(uri.clone(), 2, &widget_source(template, "    setup() {}\n")), &KeyRemovalToken::for_tests());
     assert_eq!(
         template_names(session, &path),
         [template],
         "an edit unloads the JS symbol without reparsing the file, so the index has to survive it",
     );
 
-    Odoo::handle_did_change(session, make_js_change_params(uri.clone(), 3, &widget_source(renamed_template, "    setup() {}\n")));
+    Odoo::handle_did_change(session, make_js_change_params(uri.clone(), 3, &widget_source(renamed_template, "    setup() {}\n")), &KeyRemovalToken::for_tests());
     assert_eq!(template_names(session, &path), [renamed_template], "a reparse must replace the file's entry");
     assert_eq!(components_for_template(session, template), 0, "the old template name must not outlive the edit");
 
-    Odoo::handle_did_close(session, make_js_close_params(uri));
+    Odoo::handle_did_close(session, make_js_close_params(uri), &KeyRemovalToken::for_tests());
     assert!(
         session.file_mgr().get_file_info(&path).is_some(),
         "a workspace file stays in the cache when it is closed",
@@ -290,7 +291,7 @@ fn test_js_file_lifecycle_with_odoo(session: &mut SessionInfo) {
     let js_uri = FileMgr::pathname2uri(&js_path);
 
     // — open —
-    Odoo::handle_did_open(session, make_js_open_params(js_uri.clone(), initial_content));
+    Odoo::handle_did_open(session, make_js_open_params(js_uri.clone(), initial_content), &KeyRemovalToken::for_tests());
 
     assert!(
         session.sync_odoo.opened_files.contains(&js_path),
@@ -306,7 +307,7 @@ fn test_js_file_lifecycle_with_odoo(session: &mut SessionInfo) {
 
     // — edit —
     let edited_content = "/** @odoo-module */\nexport class TestComponent { setup() {} }\n";
-    Odoo::handle_did_change(session, make_js_change_params(js_uri.clone(), 2, edited_content));
+    Odoo::handle_did_change(session, make_js_change_params(js_uri.clone(), 2, edited_content), &KeyRemovalToken::for_tests());
 
     assert!(
         session.sync_odoo.opened_files.contains(&js_path),
@@ -323,7 +324,7 @@ fn test_js_file_lifecycle_with_odoo(session: &mut SessionInfo) {
     }
 
     // — close —
-    Odoo::handle_did_close(session, make_js_close_params(js_uri.clone()));
+    Odoo::handle_did_close(session, make_js_close_params(js_uri.clone()), &KeyRemovalToken::for_tests());
 
     assert!(
         !session.sync_odoo.opened_files.contains(&js_path),
@@ -345,7 +346,7 @@ fn test_js_file_lifecycle_with_odoo(session: &mut SessionInfo) {
             old_uri: js_uri.to_string(),
             new_uri: new_js_uri.to_string(),
         }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         !session.sync_odoo.opened_files.contains(&js_path),
@@ -353,7 +354,7 @@ fn test_js_file_lifecycle_with_odoo(session: &mut SessionInfo) {
     );
 
     // — open renamed file —
-    Odoo::handle_did_open(session, make_js_open_params(new_js_uri.clone(), edited_content));
+    Odoo::handle_did_open(session, make_js_open_params(new_js_uri.clone(), edited_content), &KeyRemovalToken::for_tests());
 
     assert!(
         session.sync_odoo.opened_files.contains(&new_js_path),
@@ -369,7 +370,7 @@ fn test_js_file_lifecycle_with_odoo(session: &mut SessionInfo) {
 
     // — edit renamed file —
     let final_content = "/** @odoo-module */\nexport class TestComponent { setup() {} destroy() {} }\n";
-    Odoo::handle_did_change(session, make_js_change_params(new_js_uri.clone(), 2, final_content));
+    Odoo::handle_did_change(session, make_js_change_params(new_js_uri.clone(), 2, final_content), &KeyRemovalToken::for_tests());
     {
         let file_mgr = session.file_mgr();
         let file_info = file_mgr.get_file_info(&new_js_path).expect("FileInfo must exist after edit of renamed file");
@@ -381,7 +382,7 @@ fn test_js_file_lifecycle_with_odoo(session: &mut SessionInfo) {
     }
 
     // — close renamed file —
-    Odoo::handle_did_close(session, make_js_close_params(new_js_uri.clone()));
+    Odoo::handle_did_close(session, make_js_close_params(new_js_uri.clone()), &KeyRemovalToken::for_tests());
 
     assert!(
         !session.sync_odoo.opened_files.contains(&new_js_path),
@@ -403,7 +404,7 @@ fn test_js_lib_file_no_oxc_diagnostics(session: &mut SessionInfo) {
     let lib_path = lib_js.path().sanitize();
     let lib_uri = FileMgr::pathname2uri(&lib_path);
 
-    Odoo::handle_did_open(session, make_js_open_params(lib_uri.clone(), bad_js));
+    Odoo::handle_did_open(session, make_js_open_params(lib_uri.clone(), bad_js), &KeyRemovalToken::for_tests());
 
     let diagnostics = common::get_diagnostics_for_path(session, &lib_path);
     let oxc_diagnostics: Vec<_> = diagnostics.iter().filter(|d| {
@@ -415,5 +416,5 @@ fn test_js_lib_file_no_oxc_diagnostics(session: &mut SessionInfo) {
         oxc_diagnostics
     );
 
-    Odoo::handle_did_close(session, make_js_close_params(lib_uri));
+    Odoo::handle_did_close(session, make_js_close_params(lib_uri), &KeyRemovalToken::for_tests());
 }

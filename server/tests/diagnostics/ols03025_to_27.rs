@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::path::{Path, PathBuf};
 
 use lsp_types::NumberOrString;
@@ -18,7 +19,7 @@ pub fn test_ols03025_to_27_access_operator(mut session: SessionInfo) {
         .join("tests/data/addons/module_for_diagnostics/models/access_operator.py")
         .sanitize();
 
-    let file_sym = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+    let file_sym = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("file symbol for access_operator.py");
 
     // drain initial diagnostics so the next process_rebuilds publishes a clean set

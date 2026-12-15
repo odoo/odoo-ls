@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::path::Path;
 
 use lsp_types::{DidCloseTextDocumentParams, DidOpenTextDocumentParams, TextDocumentIdentifier, TextDocumentItem};
@@ -22,17 +23,17 @@ pub fn test_untitled_buffer_close_does_not_crash(mut session: SessionInfo) {
             version: 1,
             text: "def foo():\n    return 42\n".to_string(),
         },
-    });
-    BuildScheduler::process_rebuilds(&mut session, false);
+    }, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
 
     let file_info = session.file_mgr().get_file_info(&untitled_uri_str)
         .expect("FileInfo for the untitled buffer should exist once opened");
     assert!(session.file_mgr()[file_info].opened);
-    assert!(SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&untitled_uri_str)).is_some());
+    assert!(SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&untitled_uri_str), &KeyRemovalToken::for_tests()).is_some());
 
     Odoo::handle_did_close(&mut session, DidCloseTextDocumentParams {
         text_document: TextDocumentIdentifier { uri: untitled_uri },
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         !session.sync_odoo.entry_point_mgr.untitled_entry_points().iter().any(|&ep| session.sync_odoo.entry_point_mgr[ep].path() == untitled_uri_str),

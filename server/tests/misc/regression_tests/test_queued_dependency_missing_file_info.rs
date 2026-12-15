@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::path::Path;
 use odoo_ls_server::core::build_scheduler::BuildScheduler;
@@ -34,9 +35,9 @@ pub fn test_dependency_queued_alongside_its_external_duplicate_does_not_panic(mu
     // process_rebuilds() call below — nothing here pokes build state directly,
     // this is the same EntryPointMgr::create_new_custom_entry_for_path call
     // handle_did_create itself makes per file.
-    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &c_path, &c_path);
-    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &pkg_dir, &pkg_init);
-    BuildScheduler::process_rebuilds(&mut session, false);
+    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &c_path, &c_path, &KeyRemovalToken::for_tests());
+    EntryPointMgr::create_new_custom_entry_for_path(&mut session, &pkg_dir, &pkg_init, &KeyRemovalToken::for_tests());
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
 
     let method = session
         .sync_odoo

@@ -52,7 +52,8 @@ impl PythonValidator {
         }
     }
 
-    /* Validate the symbol. The dependencies must be done before any validation. */
+    /** Validate the symbol. The dependencies must be done before any validation. */
+    /// No symbol key removal allowed.
     pub fn validate(&mut self, session: &mut SessionInfo) {
         // symbols do not change during the validation (except through builds, that suspend the cache)
         let member_cache = MemberCache::start(session);

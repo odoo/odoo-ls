@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 use lsp_types::CompletionResponse;
 use odoo_ls_server::constants::BuildSteps;
@@ -29,7 +30,7 @@ pub fn test_instance_attributes(mut session: SessionInfo) {
     common::prepare_custom_entry_point(&mut session, path.as_str());
 
     let file_info = session.file_mgr().get_file_info(&path).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // `        self.` in `Test.__init__`, where the attributes are assigned
@@ -63,21 +64,19 @@ pub fn test_ext_symbols_removed_after_the_build(mut session: SessionInfo) {
         .sanitize();
     common::prepare_custom_entry_point(&mut session, path.as_str());
 
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
     let test_class = session.st().get_symbol(file_symbol.into(), (&[], &["Test"]), u32::MAX)[0];
     let count = session.st().get_ext_symbol(test_class, "count");
     assert_eq!(count.len(), 1, "`self.count` should be injected into Test");
 
-    BuildScheduler::defer_invalidations(&mut session, |session| {
-        BuildScheduler::invalidate(session, file_symbol, BuildSteps::VALIDATION);
-        assert_eq!(session.st().get_ext_symbol(test_class, "count"), count, "kept while something is being built");
-    });
-    BuildScheduler::apply_pending_invalidations(&mut session);
+    BuildScheduler::invalidate(&mut session, file_symbol, BuildSteps::VALIDATION);
+    assert_eq!(session.st().get_ext_symbol(test_class, "count"), count, "kept until the invalidation is applied");
+    BuildScheduler::apply_pending_invalidations(&mut session, &KeyRemovalToken::for_tests());
     assert!(session.st().get_ext_symbol(test_class, "count").is_empty());
     assert!(!session.st().is_key_valid(count[0]));
 
-    BuildScheduler::process_rebuilds(&mut session, false);
+    BuildScheduler::process_rebuilds(&mut session, false, &KeyRemovalToken::for_tests());
     assert_eq!(session.st().get_ext_symbol(test_class, "count").len(), 1, "`self.count` should be injected again");
 }
 
@@ -91,7 +90,7 @@ pub fn test_ext_symbols_on_non_class_targets(mut session: SessionInfo) {
     common::prepare_custom_entry_point(&mut session, path.as_str());
 
     let file_info = session.file_mgr().get_file_info(&path).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&path), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // `func.flag` is injected into the function

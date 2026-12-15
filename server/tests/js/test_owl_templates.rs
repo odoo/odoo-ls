@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::path::{Path, PathBuf};
 
 use odoo_ls_server::core::js_arch_builder::ComponentDescriptor;
@@ -70,7 +71,7 @@ fn super_class_of<'a>(session: &'a SessionInfo, file: &str, class: &str) -> &'a 
 /// component should jump to the `<t t-name="module_owl.Counter">` node in the XML file.
 pub fn test_goto_definition_from_js_template_to_xml(mut session: SessionInfo) {
     let js_path = module_owl_path(&["static", "src", "counter", "counter.js"]);
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&js_path))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&js_path), &KeyRemovalToken::for_tests())
         .expect("JS asset file should have a symbol after init");
     let file_info = session.file_mgr().get_file_info(&js_path).unwrap();
 

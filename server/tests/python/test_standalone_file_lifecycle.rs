@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::fs;
 
 use odoo_ls_server::core::file_mgr::FileMgr;
@@ -46,6 +47,7 @@ pub fn test_standalone_python_create_open_close_lifecycle(mut session: SessionIn
         lsp_types::CreateFilesParams {
             files: vec![lsp_types::FileCreate { uri: py_uri.to_string() }],
         },
+        &KeyRemovalToken::for_tests(),
     );
 
     assert!(
@@ -54,7 +56,7 @@ pub fn test_standalone_python_create_open_close_lifecycle(mut session: SessionIn
     );
 
     // — open —
-    Odoo::handle_did_open(&mut session, make_py_open_params(py_uri.clone(), content));
+    Odoo::handle_did_open(&mut session, make_py_open_params(py_uri.clone(), content), &KeyRemovalToken::for_tests());
 
     assert!(
         has_custom_entry(&session, "standalone_script"),
@@ -68,7 +70,7 @@ pub fn test_standalone_python_create_open_close_lifecycle(mut session: SessionIn
     );
 
     // — close —
-    Odoo::handle_did_close(&mut session, make_py_close_params(py_uri.clone()));
+    Odoo::handle_did_close(&mut session, make_py_close_params(py_uri.clone()), &KeyRemovalToken::for_tests());
 
     assert!(
         !has_custom_entry(&session, "standalone_script"),
@@ -91,10 +93,10 @@ pub fn test_standalone_python_rename_defers_entry_to_reopen(mut session: Session
     let py_path = py_file.sanitize();
     let py_uri = FileMgr::pathname2uri(&py_path);
 
-    Odoo::handle_did_open(&mut session, make_py_open_params(py_uri.clone(), content));
+    Odoo::handle_did_open(&mut session, make_py_open_params(py_uri.clone(), content), &KeyRemovalToken::for_tests());
     assert!(has_custom_entry(&session, "rename_me"), "entry should exist while open");
 
-    Odoo::handle_did_close(&mut session, make_py_close_params(py_uri.clone()));
+    Odoo::handle_did_close(&mut session, make_py_close_params(py_uri.clone()), &KeyRemovalToken::for_tests());
 
     let new_py_file = temp_dir.join("renamed.py");
     fs::rename(&py_file, &new_py_file).expect("Failed to rename file on disk");
@@ -109,6 +111,7 @@ pub fn test_standalone_python_rename_defers_entry_to_reopen(mut session: Session
                 new_uri: new_py_uri.to_string(),
             }],
         },
+        &KeyRemovalToken::for_tests(),
     );
 
     assert!(
@@ -116,7 +119,7 @@ pub fn test_standalone_python_rename_defers_entry_to_reopen(mut session: Session
         "did_rename must not eagerly create a custom entry point for the new path"
     );
 
-    Odoo::handle_did_open(&mut session, make_py_open_params(new_py_uri.clone(), content));
+    Odoo::handle_did_open(&mut session, make_py_open_params(new_py_uri.clone(), content), &KeyRemovalToken::for_tests());
 
     assert!(
         has_custom_entry(&session, "renamed"),
@@ -144,6 +147,7 @@ pub fn test_hover_on_unopened_standalone_file_builds_lazily(mut session: Session
         lsp_types::CreateFilesParams {
             files: vec![lsp_types::FileCreate { uri: py_uri.to_string() }],
         },
+        &KeyRemovalToken::for_tests(),
     );
     assert!(
         !has_custom_entry(&session, "never_opened"),
@@ -160,6 +164,7 @@ pub fn test_hover_on_unopened_standalone_file_builds_lazily(mut session: Session
             },
             work_done_progress_params: lsp_types::WorkDoneProgressParams::default(),
         },
+        &KeyRemovalToken::for_tests(),
     );
 
     assert!(
@@ -198,6 +203,7 @@ pub fn test_did_delete_on_never_opened_standalone_file_is_a_noop(mut session: Se
         lsp_types::CreateFilesParams {
             files: vec![lsp_types::FileCreate { uri: py_uri.to_string() }],
         },
+        &KeyRemovalToken::for_tests(),
     );
 
     fs::remove_file(&py_file).ok();
@@ -206,6 +212,7 @@ pub fn test_did_delete_on_never_opened_standalone_file_is_a_noop(mut session: Se
         lsp_types::DeleteFilesParams {
             files: vec![lsp_types::FileDelete { uri: py_uri.to_string() }],
         },
+        &KeyRemovalToken::for_tests(),
     );
 
     assert!(

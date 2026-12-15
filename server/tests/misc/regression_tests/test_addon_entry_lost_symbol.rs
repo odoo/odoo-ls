@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -49,7 +50,7 @@ pub fn test_addon_entry_losing_its_symbol_does_not_panic(mut session: SessionInf
     fs::remove_dir_all(&addons_dir).unwrap();
     Odoo::handle_did_change_watched_files(&mut session, DidChangeWatchedFilesParams {
         changes: vec![FileEvent { uri: FileMgr::pathname2uri(&addons_dir), typ: FileChangeType::DELETED }],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert!(
         session.ep_mgr().addons_entry_points().is_empty(),
@@ -74,7 +75,7 @@ pub fn test_addon_entry_losing_its_symbol_does_not_panic(mut session: SessionInf
             FileEvent { uri: FileMgr::pathname2uri(&manifest_path), typ: FileChangeType::CREATED },
             FileEvent { uri: FileMgr::pathname2uri(&init_path), typ: FileChangeType::CREATED },
         ],
-    });
+    }, &KeyRemovalToken::for_tests());
 
     assert_eq!(
         session.test_drain_restart_notifications(), 1,

@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use lsp_types::{TextDocumentContentChangeEvent, Position};
 use odoo_ls_server::core::file_mgr::FileMgr;
 use odoo_ls_server::core::odoo::SyncOdoo;
@@ -20,7 +21,7 @@ pub fn test_untitled_file_lifecycle(mut session: SessionInfo) {
             text: initial_text.to_string(),
         }
     };
-    odoo_ls_server::core::odoo::Odoo::handle_did_open(&mut session, did_open_params);
+    odoo_ls_server::core::odoo::Odoo::handle_did_open(&mut session, did_open_params, &KeyRemovalToken::for_tests());
 
     // Simulate didChange for untitled file
     let change_event2 = TextDocumentContentChangeEvent {
@@ -38,10 +39,10 @@ pub fn test_untitled_file_lifecycle(mut session: SessionInfo) {
         },
         content_changes: vec![change_event2],
     };
-    odoo_ls_server::core::odoo::Odoo::handle_did_change(&mut session, did_change_params);
+    odoo_ls_server::core::odoo::Odoo::handle_did_change(&mut session, did_change_params, &KeyRemovalToken::for_tests());
 
     // Get file symbol
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, std::path::Path::new(&untitled_uri)).expect("Untitled file symbol");
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, std::path::Path::new(&untitled_uri), &KeyRemovalToken::for_tests()).expect("Untitled file symbol");
     // Hover on foo()
     let file_info = session.file_mgr().get_file_info(&untitled_uri).unwrap();
     let hover = HoverFeature::hover_python(&mut session, file_symbol, file_info, 2, 0);

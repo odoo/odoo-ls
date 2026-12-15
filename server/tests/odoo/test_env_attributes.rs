@@ -1,3 +1,4 @@
+use odoo_ls_server::threads::KeyRemovalToken;
 use crate::common;
 
 use lsp_types::CompletionResponse;
@@ -36,7 +37,7 @@ pub fn test_env_attributes_resolve(mut session: SessionInfo) {
     assert!(Path::new(&test_file).exists(), "Test file does not exist: {test_file}");
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&test_file).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // self.env.user -> res.users (ResUsers on >=18.1, Users before)
@@ -82,7 +83,7 @@ pub fn test_env_user_through_variable_resolves(mut session: SessionInfo) {
         .sanitize();
     let file_mgr = session.file_mgr();
     let file_info = file_mgr.get_file_info(&test_file).unwrap();
-    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file))
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file), &KeyRemovalToken::for_tests())
         .expect("Failed to get file symbol");
 
     // (a) the `user` variable resolves to the res.users class, and not to the property function
