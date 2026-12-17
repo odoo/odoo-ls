@@ -8,6 +8,7 @@ mod test_completion_trigger_kind;
 mod test_delete_dir_while_open;
 mod test_follow_ref;
 mod test_instance_attributes;
+mod test_isinstance_narrowing;
 mod test_standalone_file_lifecycle;
 mod test_type_hints;
 mod test_unicode;
@@ -51,6 +52,7 @@ use crate::{
     test_instance_attributes::{
         test_ext_symbols_on_non_class_targets, test_ext_symbols_removed_after_the_build, test_instance_attributes,
     },
+    test_isinstance_narrowing::{deep_section_chain_does_not_overflow, test_isinstance_narrowing_suite},
     test_standalone_file_lifecycle::{
         test_did_delete_on_never_opened_standalone_file_is_a_noop,
         test_hover_on_unopened_standalone_file_builds_lazily,
@@ -77,6 +79,8 @@ fn test_expressions() {
         &test_ext_symbols_on_non_class_targets,
         &test_function_return_type_hint,
         &test_with_statement_type_from_enter,
+        &test_isinstance_narrowing_suite,
+        &deep_section_chain_does_not_overflow,
         &test_unpack,
         &test_for_unpack_types_by_position,
         &test_for_unpack_first_element_mismatch,
