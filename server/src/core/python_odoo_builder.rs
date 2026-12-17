@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::MemberFlag;
+use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
 use ruff_python_ast::Expr;
 use tracing::error;
 
@@ -167,11 +167,9 @@ impl PythonOdooBuilder {
         let all_fields = SymbolTable::all_members(
             self.symbol.into(),
             session,
-            false,
-            true,
-            false,
             None,
-            false,
+            MemberKind::Fields,
+            MemberFlag::PreventComodel,
         );
         for (field_name, symbols) in all_fields.iter() {
             for symbol in symbols.iter() {
@@ -193,7 +191,7 @@ impl PythonOdooBuilder {
     }
 
     fn _get_attribute(session: &mut SessionInfo, loc_sym: ClassKey, attr: &str, diagnostics: &mut Vec<Diag>) -> Option<EvaluationValue> {
-        let (attr_sym, _) = SymbolTable::get_member_symbol(session, loc_sym.into(), attr, None, MemberFlag::PreventComodel);
+        let (attr_sym, _) = SymbolTable::get_member_symbol(session, loc_sym.into(), attr, None, MemberKind::Any, MemberFlag::PreventComodel);
         let &attr_sym = attr_sym.first()?;
         for eval in session.st().evaluations(attr_sym).unwrap().clone() {
             let eval = eval.follow_ref_and_get_value(session, None, diagnostics);

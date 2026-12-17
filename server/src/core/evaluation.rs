@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::MemberFlag;
+use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
 use crate::core::build_scheduler::BuildScheduler;
 use crate::core::diagnostics::{Diag, DiagnosticCode, create_diag};
 use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
@@ -939,7 +939,7 @@ impl Evaluation {
                                     }
                                 }
                                 //1: find __init__ method
-                                let init = SymbolTable::get_member_symbol(session, base_sym, "__init__", module, MemberFlag::PreventComodel);
+                                let init = SymbolTable::get_member_symbol(session, base_sym, "__init__", module, MemberKind::Any, MemberFlag::PreventComodel);
                                 let mut found_hook = false;
                                 if let Some(&SymbolKey::Function(init)) = init.0.first() {
                                     SyncOdoo::ensure_func_evaluations(session, init);
@@ -1089,7 +1089,7 @@ impl Evaluation {
                                 }
                             }
                             let super_flag = if ibase.has_weak() && ibase.get_weak().is_super { MemberFlag::IsSuper } else { MemberFlag::empty() };
-                            let (attributes, mut attributes_diagnostics) = SymbolTable::get_member_symbol(session, base_loc, &expr.attr, module, MemberFlag::All | super_flag);
+                            let (attributes, mut attributes_diagnostics) = SymbolTable::get_member_symbol(session, base_loc, &expr.attr, module, MemberKind::Any, MemberFlag::All | super_flag);
                             for diagnostic in attributes_diagnostics.iter_mut() {
                                 diagnostic.set_range(expr.range());
                             }
@@ -1121,7 +1121,7 @@ impl Evaluation {
                             } else if is_in_validation && module.is_some() {
                                     // Retry unfiltered: if it resolves at all, it's only reachable through
                                     // a module outside our dependencies ("indirect inheritance").
-                                    let (indirect_syms, _) = SymbolTable::get_member_symbol(session, base_loc, &expr.attr, None, super_flag);
+                                    let (indirect_syms, _) = SymbolTable::get_member_symbol(session, base_loc, &expr.attr, None, MemberKind::Any, super_flag);
                                     if let Some(indirect_module) = indirect_syms.first().and_then(|&sym| session.st().find_module(sym)) {
                                         let dir_name = session.st()[indirect_module].dir_name.as_str();
                                         diagnostics.extend(create_diag(session, DiagnosticCode::OLS03028, &[&expr.attr, dir_name], expr.range()));
@@ -1244,7 +1244,8 @@ impl Evaluation {
                         base,
                         "__getitem__",
                         session.st().find_module(parent),
-                        MemberFlag::OnlyMethods | MemberFlag::All,
+                        MemberKind::Methods,
+                        MemberFlag::All,
                     ).0;
                     for get_item in get_item_symbols {
                         if let SymbolKey::Function(f) = get_item {
@@ -1348,7 +1349,7 @@ impl Evaluation {
                     for base_eval_ptr in base_eval_ptrs.iter() {
                         let EvaluationSymbolPtr::WEAK(base_sym_weak_eval) = base_eval_ptr else {continue};
                         let Some(base_sym) = base_sym_weak_eval.weak.upgrade(session.st()) else {continue};
-                        let (operator_functions, diags) = SymbolTable::get_member_symbol(session, base_sym, method, module, MemberFlag::PreventComodel | MemberFlag::OnlyMethods);
+                        let (operator_functions, diags) = SymbolTable::get_member_symbol(session, base_sym, method, module, MemberKind::Methods, MemberFlag::PreventComodel);
                         diagnostics.extend(diags);
                         for operator_function in operator_functions.into_iter() {
                             for eval in session.st().evaluations(operator_function).unwrap_or(&vec![]).clone() {
