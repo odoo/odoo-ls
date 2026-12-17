@@ -29,8 +29,8 @@ pub struct CsvFieldIter<'a> {
 
 impl<'a> CsvFieldIter<'a> {
     pub fn new(record: &'a StringRecord, content: &'a str) -> Option<Self> {
-        let position = record.position()?;
-        let mut start = position.byte() as usize;
+        let byte = record.position()?.byte() as usize;
+        let mut start = if byte == 0 && content.starts_with('\u{feff}') { 3 } else { byte };
         // Account for CRLF (\r\n) as line break
         // Lines with CRLF will have an extra byte compared to LF (\n)
         if content.as_bytes().get(start) == Some(&b'\n') {
