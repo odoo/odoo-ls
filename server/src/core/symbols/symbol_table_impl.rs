@@ -49,7 +49,7 @@ impl From<NameTakenError> for CreateError {
 /// State of a get_member_symbol search, shared by the classes it goes through
 #[derive(Default)]
 struct MemberSearch {
-    visited_classes: HashSet<ClassKey>,
+    visited_classes: HashSet<(ClassKey, MemberKind)>,
     /// ext symbols of the visited classes, grouped by class in the visit order: only used if
     /// no declared member is found in the whole hierarchy
     ext_symbols: Vec<Vec<SymbolKey>>,
@@ -2246,10 +2246,10 @@ impl SymbolTable {
                 while let Some((model_symbols, through_inherits)) = walker.next_model(session, from_module) {
                     let Some(kind) = kind.visible_in_model(through_inherits) else { continue };
                     for (model_symbol, member_from_module) in model_symbols {
-                        if target == model_symbol || search.visited_classes.contains(&model_symbol) {
+                        if target == model_symbol || search.visited_classes.contains(&(model_symbol, kind)) {
                             continue;
                         }
-                        search.visited_classes.insert(model_symbol);
+                        search.visited_classes.insert((model_symbol, kind));
                         let class_flags = (flags | MemberFlag::PreventComodel) - MemberFlag::IsSuper;
                         let (attributs, att_diagnostic) = Self::get_member_symbol_helper(session, model_symbol.into(), name, member_from_module, kind, class_flags, search);
                         diagnostics.extend(att_diagnostic);
@@ -2268,10 +2268,10 @@ impl SymbolTable {
             let class_sym = &session.st()[c];
             let bases = class_sym.bases.iter().filter_map(|w| w.upgrade(session.st())).collect::<Vec<_>>();
             for base in bases {
-                if search.visited_classes.contains(&base){
+                if search.visited_classes.contains(&(base, kind)){
                     continue;
                 }
-                search.visited_classes.insert(base);
+                search.visited_classes.insert((base, kind));
                 let mut base_search = MemberSearch { visited_classes: HashSet::default(), ext_symbols: std::mem::take(&mut search.ext_symbols) };
                 let (s, s_diagnostic) = Self::get_member_symbol_helper(session, base.into(), name, from_module, kind, flags - MemberFlag::IsSuper, &mut base_search);
                 search.ext_symbols = base_search.ext_symbols;
