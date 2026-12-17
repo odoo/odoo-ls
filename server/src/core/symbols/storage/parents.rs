@@ -36,6 +36,16 @@ impl FileContentParent {
         }
     }
     
+    pub(in crate::core) fn as_mut_symbol_mgr(self, st: &mut SymbolTable) -> &mut dyn SymbolMgr {
+        match self {
+            Self::File(f) => &mut st[f],
+            Self::PythonPackage(p) => &mut st[p],
+            Self::Module(m) => &mut st[m],
+            Self::Class(c) => &mut st[c],
+            Self::Function(f) => &mut st[f],
+        }
+    }
+
     pub(super) fn symbols_mut(self, st: &mut SymbolTable) -> &mut HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>> {
         match self {
             Self::File(f) => &mut st[f].symbols,

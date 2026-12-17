@@ -328,11 +328,11 @@ pub fn test_sections(mut session: SessionInfo) {
     assert_get_int_eval_values("d", HashSet::from_iter([4, 5]));
     assert_get_int_eval_values("e", HashSet::from_iter([1, 2 ,3]));
     // For statement sections
-    assert_get_int_eval_values("f", HashSet::from_iter([32, 33, 34, 35]));
+    assert_get_int_eval_values("f", HashSet::from_iter([35]));
     assert_get_int_eval_values("g", HashSet::from_iter([98, 99]));
-    assert_get_int_eval_values("h", HashSet::from_iter([98, 5]));
+    assert_get_int_eval_values("h", HashSet::from_iter([5]));
     // While statement sections
-    assert_get_int_eval_values("i", HashSet::from_iter([67, 76]));
+    assert_get_int_eval_values("i", HashSet::from_iter([76]));
     assert_get_int_eval_values("j", HashSet::from_iter([37, 27]));
     // Try statement sections
     assert_get_int_eval_values("k", HashSet::from_iter([2, 3]));
@@ -356,4 +356,13 @@ pub fn test_sections(mut session: SessionInfo) {
 pub fn test_star_import_on_disk_dir_does_not_panic(mut session: SessionInfo) {
     let path = env::current_dir().unwrap().join("tests/data/python/disk_dir_import/star_import.py").sanitize();
     common::prepare_custom_entry_point(&mut session, path.as_str());
+}
+
+/// A name bound only on an exiting path resolves to nothing, which must not panic on import.
+pub fn test_star_import_of_unreachable_name_does_not_panic(mut session: SessionInfo) {
+    let path = env::current_dir().unwrap().join("tests/data/python/star_import_unreachable/importer.py").sanitize();
+    common::prepare_custom_entry_point(&mut session, path.as_str());
+    // Without this the test would pass even if the star import had resolved nothing at all.
+    let bound = session.sync_odoo.get_symbol(path.as_str(), (&[], &["bound_normally"]), u32::MAX);
+    assert!(!bound.is_empty(), "the star import should have brought in `bound_normally`");
 }

@@ -23,7 +23,7 @@ impl HoverFeature {
         };
         let uri = session.file_mgr()[file_info].uri.clone();
         let value = features_utils::build_markdown_description(
-            session, Some(file_symbol), Some(&uri), &evals, &call_expr, Some(offset)
+            session, Some(file_symbol), Some(&uri), &evals, &analyse_ast_result.declarations, &call_expr, Some(offset)
         );
         if value.is_empty() {
             return None;
@@ -56,7 +56,7 @@ impl HoverFeature {
         let evals = symbols.iter()
             .map(|s| Evaluation::eval_from_symbol(session.st(), *s, Some(false))).collect::<Vec<Evaluation>>();
         let uri = session.file_mgr()[file_info].uri.clone();
-        let value = features_utils::build_markdown_description(session, Some(file_symbol), Some(&uri), &evals, &None, Some(offset));
+        let value = features_utils::build_markdown_description(session, Some(file_symbol), Some(&uri), &evals, &[], &None, Some(offset));
         if value.is_empty() {
             return None;
         }

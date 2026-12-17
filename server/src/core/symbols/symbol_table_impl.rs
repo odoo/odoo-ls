@@ -31,7 +31,7 @@ use crate::{
                 BuildableSymbolKey, ClassKey, FunctionKey, KeyValidator, ModuleKey, NamespaceKey,
                 RootKey, SourceFileKey, SymbolKey, VariableKey, XmlDataKey, XmlRecordKey,
             },
-            symbol_mgr::{ContentSymbols, SectionIndex, SectionRange, SymbolMgr, iter_symbol_keys},
+            symbol_mgr::{ContentSymbols, NarrowedEvaluations, Narrowing, SectionIndex, SectionRange, SymbolMgr, iter_symbol_keys},
         },
     }, oyarn, threads::SessionInfo, tree::{OYarnExt, Tree}, utils::{HashMap, HashSet, PathSanitizer}, weak_collections::WeakSet,
 };
@@ -946,6 +946,96 @@ impl SymbolTable {
      */
     pub fn get_module_symbol(&self, target: SymbolKey, name: &str) -> Option<SymbolKey> {
         FileSystemSymbolParent::try_from(target).ok()?.get_child(self, name)
+    }
+
+    /// Returns the narrowed types for `name` at `position`, if any exist.
+    pub fn get_narrowing_for(&self, target: SymbolKey, name: &str, position: u32) -> Option<NarrowedEvaluations> {
+        let target_sym_mgr = self.try_as_symbol_mgr(target)?;
+        let narrowings = target_sym_mgr.narrowings().get(name)?;
+        let declarations = target_sym_mgr.symbols().get(name);
+        let section = target_sym_mgr.get_section_for(position);
+        let found = self.get_loc_narrowing(target_sym_mgr, narrowings, declarations, position, section.index);
+        (!found.evaluations.is_empty()).then_some(found)
+    }
+
+    /// Helper that traverses and combines the section graph with respect to narrowing.
+    ///
+    /// The walk is iterative because a section chain is as long as the file has statements.
+    fn get_loc_narrowing(
+        &self,
+        target: &dyn SymbolMgr,
+        narrowings: &HashMap<u32, Vec<Narrowing>>,
+        declarations: Option<&HashMap<u32, Vec<SymbolKey>>>,
+        position: u32,
+        start: u32,
+    ) -> NarrowedEvaluations {
+        enum Step<'a> {
+            Enter(&'a SectionIndex),
+            EnterIndex(u32),
+            Finish(u32),
+            Merge(usize),
+        }
+        let mut visiting: HashSet<u32> = HashSet::default();
+        let mut memo: HashMap<u32, NarrowedEvaluations> = HashMap::default();
+        let mut todo = vec![Step::EnterIndex(start)];
+        let mut done: Vec<NarrowedEvaluations> = vec![];
+        while let Some(step) = todo.pop() {
+            match step {
+                Step::Enter(SectionIndex::NONE) => done.push(NarrowedEvaluations::default()),
+                Step::Enter(SectionIndex::INDEX(index)) => todo.push(Step::EnterIndex(*index)),
+                Step::Enter(SectionIndex::OR(indexes)) => {
+                    todo.push(Step::Merge(indexes.len()));
+                    todo.extend(indexes.iter().rev().map(Step::Enter));
+                },
+                Step::EnterIndex(index) => {
+                    if let Some(cached) = memo.get(&index) {
+                        done.push(cached.clone());
+                        continue;
+                    }
+                    if !visiting.insert(index) {
+                        done.push(NarrowedEvaluations::default());
+                        continue;
+                    }
+                    let declared_here = declarations
+                        .and_then(|sections| sections.get(&index))
+                        .is_some_and(|keys| keys.iter().any(|&key| self.range(key).start().to_u32() < position));
+                    let narrowed_here = narrowings.get(&index)
+                        .and_then(|narrowings| narrowings.last())
+                        .filter(|narrowing| !narrowing.evaluations.is_empty());
+                    let found = match (declared_here, narrowed_here) {
+                        // A narrowing always gets its own section, so a declaration here comes after it.
+                        (true, _) => Some(NarrowedEvaluations::default()),
+                        (false, Some(narrowing)) => Some(NarrowedEvaluations {
+                            evaluations: narrowing.evaluations.clone(),
+                            covers_every_path: true,
+                        }),
+                        (false, None) => None,
+                    };
+                    todo.push(Step::Finish(index));
+                    match found {
+                        Some(found) => done.push(found),
+                        None => todo.push(Step::Enter(&target.get_sections()[index as usize].previous_indexes)),
+                    }
+                },
+                Step::Finish(index) => {
+                    visiting.remove(&index);
+                    memo.insert(index, done.last().unwrap().clone());
+                },
+                Step::Merge(count) => {
+                    let mut merged = NarrowedEvaluations { evaluations: vec![], covers_every_path: true };
+                    for path in done.split_off(done.len() - count) {
+                        for found in path.evaluations {
+                            if !merged.evaluations.contains(&found) {
+                                merged.evaluations.push(found);
+                            }
+                        }
+                        merged.covers_every_path &= path.covers_every_path;
+                    }
+                    done.push(merged);
+                },
+            }
+        }
+        done.pop().unwrap()
     }
 
     /**
@@ -2309,6 +2399,31 @@ impl SymbolTable {
             }
         }
         res
+    }
+
+    /// Empties the narrowings `target`'s own ARCH_EVAL fills, keeping the entries ARCH declared.
+    pub(in crate::core) fn clear_narrowed_types(&mut self, target: SymbolKey) {
+        fn scopes_of(table: &SymbolTable, scope: FileContentParent, res: &mut Vec<FileContentParent>) {
+            res.push(scope);
+            for child in scope.children(table) {
+                if let SymbolKey::Class(class) = child {
+                    scopes_of(table, FileContentParent::Class(class), res);
+                }
+            }
+        }
+
+        let Ok(target) = FileContentParent::try_from(target) else { return };
+        let mut scopes = vec![];
+        scopes_of(self, target, &mut scopes);
+        for scope in scopes {
+            for per_section in scope.as_mut_symbol_mgr(self).narrowings_mut().values_mut() {
+                for narrowings in per_section.values_mut() {
+                    for narrowing in narrowings.iter_mut() {
+                        narrowing.evaluations.clear();
+                    }
+                }
+            }
+        }
     }
 
     pub fn iter_classes(&self, key: SymbolKey) -> Vec<ClassKey> {

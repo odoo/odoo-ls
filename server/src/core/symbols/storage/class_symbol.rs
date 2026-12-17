@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_mgr::NarrowingTable;
 use ruff_text_size::{TextRange, TextSize};
 use crate::core::symbols::storage::FileContentParent;
 use crate::utils::{HashMap, HashSet};
@@ -32,6 +33,7 @@ pub struct ClassSymbol {
     parent: FileContentParent,
     //--- Body symbols
     pub(super) symbols: HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>>,
+    pub(super) narrowings: NarrowingTable,
 }
 
 impl ClassSymbol {
@@ -46,6 +48,7 @@ impl ClassSymbol {
             doc_string: None,
             sections: vec![],
             symbols: HashMap::default(),
+            narrowings: NarrowingTable::default(),
             bases: vec![],
             _model: None,
             noqas: NoqaInfo::None,

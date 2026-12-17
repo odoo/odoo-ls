@@ -197,7 +197,7 @@ impl BuildScheduler {
 
     /// Reset `symbol` to `step` and queue it to be built again. Its sub functions are reset too, to be built
     /// again before its validation, and the ext symbols it injected if its ARCH_EVAL is reset, as it injects
-    /// them again.
+    /// them again, along with the types it narrowed.
     fn reset(session: &mut SessionInfo, symbol: SourceFileKey, step: BuildSteps) {
         let already_queued = session.st().build_status(symbol.into(), step) == BuildStatus::PENDING
             && Self::is_queued(session, symbol);
@@ -210,6 +210,7 @@ impl BuildScheduler {
             // cached members may be ext symbols of `symbol`
             MemberCache::clear(session);
             session.st_mut().remove_ext_symbols(symbol.into());
+            session.st_mut().clear_narrowed_types(symbol.into());
         }
         session.st_mut().reset_build_status(symbol.into(), step, BuildStatus::PENDING);
         Self::queue(session, symbol);
@@ -258,8 +259,7 @@ impl BuildScheduler {
         applied
     }
 
-    /// Reset the functions of `target` back to ARCH_EVAL, clearing their evaluations. They are built
-    /// again by the function queues once `target` is queued for its validation.
+    /// Reset the functions of `target` back to ARCH_EVAL, clearing what their last build produced.
     /// Applied right away (unless held, see `hold_sub_functions_invalidations`): it must not be called while
     /// something is being built, see [`Self::invalidate`].
     /// Returns true if a function has been reset now (and so may have to be queued again). Always false if
@@ -281,6 +281,7 @@ impl BuildScheduler {
             MemberCache::clear(session);
             session.st_mut().remove_ext_symbols(func_key.into());
             session.st_mut()[func_key].evaluations.clear();
+            session.st_mut().clear_narrowed_types(func_key.into());
             session.st_mut().reset_build_status(func_key.into(), BuildSteps::ARCH_EVAL, BuildStatus::PENDING);
             reset = true;
         }

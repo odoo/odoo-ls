@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_mgr::NarrowingTable;
 use crate::{constants::{BuildStatus, BuildSteps, MissingDataSource, OYarn}, core::{file_mgr::NoqaInfo, symbols::{storage::{FileSystemSymbolParent, dependency_mgr::{DependenciesTable, DependentsTable}}, symbol_keys::SymbolKey}}, oyarn};
 use crate::utils::HashMap;
 
@@ -26,6 +27,7 @@ pub struct FileSymbol {
     // parent / child symbols
     parent: FileSystemSymbolParent,
     pub(super) symbols: HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>>,
+    pub(super) narrowings: NarrowingTable,
 }
 
 impl FileSymbol {
@@ -44,6 +46,7 @@ impl FileSymbol {
             self_import: false,
             sections: vec![],
             symbols: HashMap::default(),
+            narrowings: NarrowingTable::default(),
             dependencies: DependenciesTable::default(),
             dependents: DependentsTable::default(),
             processed_text_hash: 0,

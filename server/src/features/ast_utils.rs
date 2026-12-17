@@ -52,7 +52,7 @@ impl AstUtils {
             (ContextKey::Module, from_module),
             (ContextKey::Range, ContextValue::RANGE(expr.range()))
         ]);
-        let analyse_ast_result: AnalyzeAstResult = Evaluation::analyze_ast(session, expr, parent_symbol, &expr.range().end(), &mut context, false, &mut vec![]);
+        let analyse_ast_result: AnalyzeAstResult = Evaluation::analyze_ast(session, expr, parent_symbol, &expr.range().end(), None, &mut context, false, &mut vec![]);
         (analyse_ast_result, Some(expr.range()))
     }
 
@@ -170,6 +170,7 @@ impl AstUtils {
                                 let st = &session.sync_odoo.symbol_table;
                                 let result = AnalyzeAstResult {
                                     evaluations: symbols.iter().map(|&symbol| Evaluation::eval_from_symbol(st, symbol, None)).collect(),
+                                    declarations: vec![],
                                     diagnostics: vec![],
                                 };
                                 return Some((result, Some(range)));
@@ -189,6 +190,7 @@ impl AstUtils {
                                     evaluations: res.iter().flat_map(
                                         |s| s.symbols.iter().map(|&symbol| Evaluation::eval_from_symbol(st, symbol, None))
                                     ).collect(),
+                                    declarations: vec![],
                                     diagnostics: vec![],
                                 };
                                 return Some((result, Some(range)));
@@ -212,6 +214,7 @@ impl AstUtils {
                         let st = &session.sync_odoo.symbol_table;
                         let result = AnalyzeAstResult {
                             evaluations: symbols.iter().map(|&symbol| Evaluation::eval_from_symbol(st, symbol, None)).collect(),
+                            declarations: vec![],
                             diagnostics: vec![],
                         };
                         return Some((result, Some(range)));

@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_mgr::NarrowingTable;
 
 use crate::{constants::{BuildStatus, BuildSteps, OYarn}, core::{file_mgr::NoqaInfo, symbols::{storage::{FileSystemSymbolParent, dependency_mgr::{DependenciesTable, DependentsTable}}, symbol_keys::SymbolKey}}, oyarn, utils::PathSanitizer};
 use std::path::Path;
@@ -29,6 +30,7 @@ pub struct PythonPackageSymbol {
     // parent / child symbols
     parent: FileSystemSymbolParent,
     pub(super) symbols: HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>>,
+    pub(super) narrowings: NarrowingTable,
     pub(super) fs_symbols: HashMap<OYarn, SymbolKey>,
 }
 
@@ -51,6 +53,7 @@ impl PythonPackageSymbol {
             fs_symbols: HashMap::default(),
             sections: vec![],
             symbols: HashMap::default(),
+            narrowings: NarrowingTable::default(),
             dependencies: DependenciesTable::default(),
             dependents: DependentsTable::default(),
             processed_text_hash: 0,
