@@ -29,6 +29,7 @@ pub fn build_markdown_description(
     file_symbol: Option<SourceFileKey>,
     file_path: Option<&str>,
     evals: &[Evaluation],
+    declarations: &[Evaluation],
     string_ctx: &Option<StringContext>,
     offset: Option<usize>
 ) -> String {
@@ -44,6 +45,13 @@ pub fn build_markdown_description(
     }
 
     let mut blocks = vec![];
+    let mut declared_identities: Vec<SymbolIdentity> = vec![];
+    for declaration in declarations.iter() {
+        let declaration_symbol = declaration.symbol.get_symbol(session, None, &mut vec![], None);
+        if let Some(symbol) = declaration_symbol.upgrade_weak(session.st()) {
+            declared_identities.push(identity_of(session, symbol));
+        }
+    }
     let mut aggregator: HashMap<SymbolGroupKey, Vec<SymbolInfo>> = HashMap::default();
     for (index, eval) in evals.iter().enumerate() {
         //search for a constant evaluation like a model name or domain field
@@ -82,7 +90,7 @@ pub fn build_markdown_description(
                         .chain(evals.iter().take(index).cloned())
                         .chain(evals.iter().skip(index + 1).cloned())
                         .collect();
-                    let r = build_markdown_description(session, file_symbol, file_path, &string_domain_fields_evals, string_ctx, Some(offset));
+                    let r = build_markdown_description(session, file_symbol, file_path, &string_domain_fields_evals, &[], string_ctx, Some(offset));
                     // remove the injected `base_attr` context value
                     remove_base_attr(session, &special_string_syms);
                     return r;
@@ -174,16 +182,18 @@ pub fn build_markdown_description(
         }
         let context = &eval_symbol.get_weak().context;
         let evaluation_ptrs = SymbolTable::follow_ref(&eval_symbol, session, Some(context), false, false, None, None);
-        let symbol_type = symbol.typ();
-        let symbol_name = session.st().name(symbol).clone();
-        let from_module = session.st().find_module(symbol);
-        let sym_type_tag = get_type_symbol_tag(&session.sync_odoo.symbol_table, symbol);
-        let return_types: Vec<TypeInfo> = evaluation_ptrs.iter().map(|eval| get_inferred_types(session, eval, Some(context), symbol_type)).unique().collect();
-        let inferred_types = evaluation_ptrs.into_iter().zip(return_types).map(|(eval_ptr, eval_info)| InferredType{eval_ptr, eval_info}).collect();
+        let identities = match declared_identities.is_empty() {
+            true => vec![identity_of(session, symbol)],
+            false => declared_identities.clone(),
+        };
+        for (symbol_name, symbol_type, sym_type_tag, from_module) in identities {
+            let return_types: Vec<TypeInfo> = evaluation_ptrs.iter().map(|eval| get_inferred_types(session, eval, Some(context), symbol_type)).unique().collect();
+            let inferred_types = evaluation_ptrs.iter().cloned().zip(return_types).map(|(eval_ptr, eval_info)| InferredType{eval_ptr, eval_info}).collect();
 
-        aggregator.entry(SymbolGroupKey { name: symbol_name.clone(), type_: symbol_type }).or_default().push(
-            SymbolInfo { sym_type_tag, from_module, inferred_types}
-        );
+            aggregator.entry(SymbolGroupKey { name: symbol_name.clone(), type_: symbol_type }).or_default().push(
+                SymbolInfo { sym_type_tag, from_module, inferred_types}
+            );
+        }
     }
     for (id, info_pieces) in aggregator.iter(){
         let mut block = S!("");
@@ -201,6 +211,18 @@ pub fn build_markdown_description(
         blocks.push(block);
     }
     blocks.iter().join("  \n***  \n")
+}
+
+/// How one binding of a name is presented: name, kind, bracketed tag, and module.
+type SymbolIdentity = (OYarn, SymType, String, Option<ModuleKey>);
+
+fn identity_of(session: &SessionInfo, symbol: SymbolKey) -> SymbolIdentity {
+    (
+        session.st().name(symbol).clone(),
+        symbol.typ(),
+        get_type_symbol_tag(&session.sync_odoo.symbol_table, symbol),
+        session.st().find_module(symbol),
+    )
 }
 
 fn get_type_symbol_tag(symbol_table: &SymbolTable, symbol_key: SymbolKey) -> String {

@@ -281,7 +281,7 @@ impl<'a, 'b, 's> SemanticTokenVisitor<'a, 'b, 's> {
     /// one live symbol, push a token at `segment_range` classified per `origin`.
     fn resolve_and_push(&mut self, expr: &ExprOrIdent, offset: u32, segment_range: ruff_text_size::TextRange, origin: TokenOrigin) {
         let (analyze_result, _range) = AstUtils::get_symbol_from_expr(self.session, self.file_symbol, expr, offset);
-        let Some(key) = Self::unambiguous_key(self.session, &analyze_result.evaluations) else {
+        let Some(key) = Self::unambiguous_key(self.session, analyze_result.identity()) else {
             return;
         };
         let Some((token_type, modifiers)) = classify(self.session, key, origin) else {

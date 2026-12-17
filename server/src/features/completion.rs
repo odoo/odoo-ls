@@ -1244,7 +1244,7 @@ fn build_completion_item_from_symbols(session: &mut SessionInfo, symbols: Vec<Sy
                         value: None,
                         range: None
                     }).collect::<Vec<_>>(),
-                    &None, None)
+                    &[], &None, None)
             })),
         ..Default::default()
     }

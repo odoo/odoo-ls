@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_mgr::NarrowingTable;
 use crate::{core::{diagnostics::Diag, symbols::storage::FileContentParent}, utils::HashMap};
 
 use lsp_types::Diagnostic;
@@ -55,6 +56,7 @@ pub struct FunctionSymbol {
     parent: FileContentParent,
     //--- Body content
     pub(super) symbols: HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>>,
+    pub(super) narrowings: NarrowingTable,
 }
 
 impl FunctionSymbol {
@@ -76,6 +78,7 @@ impl FunctionSymbol {
             build_status: BuildStatus::PENDING,
             sections: vec![],
             symbols: HashMap::default(),
+            narrowings: NarrowingTable::default(),
             args: vec![],
             is_overloaded: false,
             is_class_method: false,

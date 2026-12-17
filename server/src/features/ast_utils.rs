@@ -170,6 +170,7 @@ impl AstUtils {
                                 let st = &session.sync_odoo.symbol_table;
                                 let result = AnalyzeAstResult {
                                     evaluations: symbols.iter().map(|&symbol| Evaluation::eval_from_symbol(st, symbol, None)).collect(),
+                                    declarations: vec![],
                                     diagnostics: vec![],
                                 };
                                 return Some((result, Some(range)));
@@ -189,6 +190,7 @@ impl AstUtils {
                                     evaluations: res.iter().flat_map(
                                         |s| s.symbols.iter().map(|&symbol| Evaluation::eval_from_symbol(st, symbol, None))
                                     ).collect(),
+                                    declarations: vec![],
                                     diagnostics: vec![],
                                 };
                                 return Some((result, Some(range)));
@@ -212,6 +214,7 @@ impl AstUtils {
                         let st = &session.sync_odoo.symbol_table;
                         let result = AnalyzeAstResult {
                             evaluations: symbols.iter().map(|&symbol| Evaluation::eval_from_symbol(st, symbol, None)).collect(),
+                            declarations: vec![],
                             diagnostics: vec![],
                         };
                         return Some((result, Some(range)));

@@ -170,7 +170,7 @@ impl GotoUtils {
             return vec![];
         }
         let mut definition_sources = vec![];
-        let mut evaluations = analyse_ast_result.evaluations;
+        let mut evaluations = analyse_ast_result.into_identity();
         // Filter out magic fields
         let mut dislay_name_found = false;
         evaluations.retain(|eval| {

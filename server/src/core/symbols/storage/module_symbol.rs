@@ -2,7 +2,7 @@ use crate::core::file_mgr::NoqaInfo;
 use crate::core::symbols::SymbolTable;
 use crate::core::symbols::storage::dependency_mgr::{DependenciesTable, DependentsTable};
 use crate::core::symbols::symbol_keys::{JsFileKey, ModuleKey, NamespaceKey, SourceFileKey, SymbolKey, XmlId};
-use crate::core::symbols::symbol_mgr::SectionRange;
+use crate::core::symbols::symbol_mgr::{NarrowingTable, SectionRange};
 use super::symbol_mgr::SymbolMgr;
 use crate::utils::{PathSanitizer};
 use crate::weak_collections::WeakSet;
@@ -43,6 +43,7 @@ pub struct ModuleSymbol {
     // parent / child symbols
     parent: NamespaceKey,
     pub(super) symbols: HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>>,
+    pub(super) narrowings: NarrowingTable,
     pub(super) fs_symbols: HashMap<OYarn, SymbolKey>,
     pub(super) data_file_symbols: HashMap<String, SourceFileKey>,
     pub(super) js_symbols: HashMap<String, JsFileKey>,
@@ -82,6 +83,7 @@ impl ModuleSymbol {
             build_status: BuildStatus::PENDING,
             sections: vec![],
             symbols: HashMap::default(),
+            narrowings: NarrowingTable::default(),
             dependencies: DependenciesTable::default(),
             dependents: DependentsTable::default(),
             processed_text_hash: 0,

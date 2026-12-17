@@ -1,9 +1,9 @@
 use crate::utils::HashMap;
 
 use duplicate::duplicate_item;
-use ruff_text_size::TextSize;
+use ruff_text_size::{TextRange, TextSize};
 
-use crate::{constants::OYarn, core::symbols::symbol_keys::SymbolKey};
+use crate::{constants::OYarn, core::{evaluation::Evaluation, symbols::symbol_keys::SymbolKey}};
 
 use super::{class_symbol::ClassSymbol, file_symbol::FileSymbol, function_symbol::FunctionSymbol, module_symbol::ModuleSymbol, package_symbol::PythonPackageSymbol};
 
@@ -27,10 +27,30 @@ pub struct SectionRange {
     pub previous_indexes: SectionIndex,
 }
 
+/// What an `isinstance` check implies for one name, from the section it is attached to onwards.
+#[derive(Debug, Clone)]
+pub struct Narrowing {
+    pub check_range: TextRange,
+    pub evaluations: Vec<Evaluation>,
+}
+
+/// Narrowings of a scope, as name -> section index -> narrowings, mirroring `SymbolMgr::symbols`.
+pub type NarrowingTable = HashMap<OYarn, HashMap<u32, Vec<Narrowing>>>;
+
+/// The narrowed types in force for one name at one position offset.
+#[derive(Debug, Clone, Default)]
+pub struct NarrowedEvaluations {
+    pub evaluations: Vec<Evaluation>,
+    /// Whether every path reaching the read narrows the name, as `ContentSymbols.always_defined`.
+    pub covers_every_path: bool,
+}
+
 
 pub trait SymbolMgr {
     fn get_sections(&self) -> &[SectionRange];
     fn symbols(&self) -> &HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>>;
+    fn narrowings(&self) -> &NarrowingTable;
+    fn narrowings_mut(&mut self) -> &mut NarrowingTable;
     fn get_section_for(&self, position: u32) -> SectionRange;
     fn get_last_index(&self) -> u32;
     fn add_section(&mut self, range_start: TextSize, maybe_previous_indexes: Option<SectionIndex>) -> SectionRange;
@@ -84,6 +104,14 @@ impl SymbolMgr for name {
 
     fn symbols(&self) -> &HashMap<OYarn, HashMap<u32, Vec<SymbolKey>>> {
         &self.symbols
+    }
+
+    fn narrowings(&self) -> &NarrowingTable {
+        &self.narrowings
+    }
+
+    fn narrowings_mut(&mut self) -> &mut NarrowingTable {
+        &mut self.narrowings
     }
 
     fn get_section_for(&self, position: u32) -> SectionRange {

@@ -251,12 +251,30 @@ pub struct EvaluationSymbol {
 #[derive(Default)]
 pub struct AnalyzeAstResult {
     pub evaluations: Vec<Evaluation>,
+    /// Declarations that are not also, and differ from, evaluations.
+    pub declarations: Vec<Evaluation>,
     pub diagnostics: Vec<Diag>
 }
 
 impl AnalyzeAstResult {
     pub fn from_only_diagnostics(diags: Vec<Diag>) -> Self {
-        AnalyzeAstResult { evaluations: vec![], diagnostics: diags }
+        AnalyzeAstResult { evaluations: vec![], declarations: vec![], diagnostics: diags }
+    }
+
+    /// What the name under the cursor *is*, as opposed to what it evaluates to.
+    pub fn identity(&self) -> &[Evaluation] {
+        match self.declarations.is_empty() {
+            true => &self.evaluations,
+            false => &self.declarations,
+        }
+    }
+
+    /// `identity`, by value.
+    pub fn into_identity(self) -> Vec<Evaluation> {
+        match self.declarations.is_empty() {
+            true => self.evaluations,
+            false => self.declarations,
+        }
     }
 }
 
@@ -665,6 +683,7 @@ impl Evaluation {
      */
     pub fn analyze_ast(session: &mut SessionInfo, ast: &ExprOrIdent, parent: SymbolKey, max_infer: &TextSize, context: &mut Context, for_annotation: bool, required_dependencies: &mut Vec<Vec<SourceFileKey>>) -> AnalyzeAstResult {
         let mut evals = vec![];
+        let mut declarations = vec![];
         let mut diagnostics = vec![];
         let module = session.st().find_module(parent);
         let mut found_one_reference = false;
@@ -1132,27 +1151,27 @@ impl Evaluation {
                 }
             },
             ExprOrIdent::Expr(Expr::Name(_)) | ExprOrIdent::Expr(Expr::Named(_)) | ExprOrIdent::Ident(_) | ExprOrIdent::Parameter(_) => {
-                let (inferred_syms, name) = match ast {
+                let (inferred_syms, name, read_at) = match ast {
                     ExprOrIdent::Expr(Expr::Name(expr))  =>  {
                         let name = expr.id.to_string();
-                        (SymbolTable::infer_name(odoo, parent, &name, Some(max_infer.to_u32())), name)
+                        (SymbolTable::infer_name(odoo, parent, &name, Some(max_infer.to_u32())), name, max_infer.to_u32())
                     },
                     ExprOrIdent::Expr(Expr::Named(expr))  => {
                         match *expr.target {
                             Expr::Name(ref expr) => {
                                 let name = expr.id.to_string();
-                                (SymbolTable::infer_name(odoo, parent, &name, Some(expr.range.end().to_u32())), name)
+                                (SymbolTable::infer_name(odoo, parent, &name, Some(expr.range.end().to_u32())), name, expr.range.end().to_u32())
                             },
                             _ => return AnalyzeAstResult::from_only_diagnostics(diagnostics)
                         }
                     },
                     ExprOrIdent::Ident(expr) => {
                         let name = expr.id.to_string();
-                        (SymbolTable::infer_name(odoo, parent, &name, Some( max_infer.to_u32())), name)
+                        (SymbolTable::infer_name(odoo, parent, &name, Some( max_infer.to_u32())), name, max_infer.to_u32())
                     },
                     ExprOrIdent::Parameter(expr) => {
                         let name = expr.name.id.to_string();
-                        (SymbolTable::infer_name(odoo, parent, &name, Some( max_infer.to_u32())), name)
+                        (SymbolTable::infer_name(odoo, parent, &name, Some( max_infer.to_u32())), name, max_infer.to_u32())
                     }
                     _ => {
                         unreachable!();
@@ -1165,6 +1184,16 @@ impl Evaluation {
 
                 if inferred_syms.symbols.is_empty() {
                     return AnalyzeAstResult::from_only_diagnostics(diagnostics);
+                }
+
+                let narrowed = match for_annotation {
+                    true => None,
+                    false => session.st().get_narrowing_for(parent, &name, read_at),
+                };
+                let narrowing_applied = narrowed.is_some();
+                let include_declarations = narrowed.as_ref().is_none_or(|narrowed| !narrowed.covers_every_path);
+                if let Some(narrowed) = narrowed {
+                    evals.extend(narrowed.evaluations);
                 }
                 for &inferred_sym in inferred_syms.symbols.iter() {
                     let instance = match inferred_sym {
@@ -1180,7 +1209,13 @@ impl Evaluation {
                         }
                         _ => None
                     };
-                    evals.push(Evaluation::eval_from_symbol(session.st(), inferred_sym, instance));
+                    let declaration = Evaluation::eval_from_symbol(session.st(), inferred_sym, instance);
+                    if narrowing_applied {
+                        declarations.push(declaration.clone());
+                    }
+                    if include_declarations {
+                        evals.push(declaration);
+                    }
                 }
                 if !inferred_syms.always_defined{
                     evals.push(Evaluation::new_unbound(name));
@@ -1547,7 +1582,8 @@ impl Evaluation {
         }
         let evaluation_search = session.sync_odoo.evaluation_search.clone();
         if let Some(evaluation_search) = evaluation_search.as_ref() {
-            for eval in evals.iter() {
+            // A narrowed read names its declaration, not the class the check named.
+            for eval in if declarations.is_empty() { evals.iter() } else { declarations.iter() } {
                 if found_one_reference {
                     //if we have multiple matches, it means that that ast can reference it multiple times, but we only want to know if that ast matches or not
                     break;
@@ -1580,7 +1616,7 @@ impl Evaluation {
                         }
             }
         }
-        AnalyzeAstResult { evaluations: evals, diagnostics }
+        AnalyzeAstResult { evaluations: evals, declarations, diagnostics }
     }
 
     /**
