@@ -147,6 +147,18 @@ impl MemberKind {
     }
 }
 
+/// Where [`SymbolTable::follow_ref`] stops
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowUntil<'a> {
+    End,
+    /// A type, without going through its `__get__`
+    Type,
+    Value,
+    /// The symbol of this tree: evaluations that do not lead to it are dropped
+    Symbol(&'a [&'a str], &'a [&'a str]),
+    OutOfScope(SymbolKey),
+}
+
 impl SymbolTable {
 
     pub fn as_symbol_mgr(&self, target: SymbolKey) -> &dyn SymbolMgr {
@@ -1458,21 +1470,17 @@ impl SymbolTable {
     ====
     next_refs on the 'a' in the print will return a SymbolRef to Test and one to Object
     */
-    fn next_refs(session: &mut SessionInfo, symbol_key: SymbolKey, context: Option<&Context>, symbol_context: &Context, stop_on_type: bool) -> Vec<EvaluationSymbolPtr> {
+    fn next_refs(session: &mut SessionInfo, symbol_key: SymbolKey, context: Option<&Context>, symbol_context: &Context, until: FollowUntil) -> Vec<EvaluationSymbolPtr> {
         match symbol_key {
-            SymbolKey::Class(c) if !stop_on_type => Self::next_refs_class(session, c, context, symbol_context),
+            SymbolKey::Class(c) if until != FollowUntil::Type => Self::next_refs_class(session, c, context, symbol_context),
             SymbolKey::Variable(v) => Self::next_refs_variable(session, v, context, symbol_context),
             SymbolKey::Function(f) if session.sync_odoo.symbol_table[f].is_property => Self::next_refs_property_function(session, f, context, symbol_context),
             _ => vec![],
         }
     }
 
-    /*
-    Follow evaluation of current symbol until type, value or end of the chain, depending or the parameters.
-    If a symbol in the chain is a descriptor, return the __get__ return evaluation.
-    If filter_on_tree is set, stop following when one of the symbols in the chain is in the tree, and only return those symbols.
-        */
-    pub fn follow_ref(evaluation: &EvaluationSymbolPtr, session: &mut SessionInfo, context: Option<&Context>, stop_on_type: bool, stop_on_value: bool, filter_on_tree: Option<(&[&str], &[&str])>, max_scope: Option<SymbolKey>) -> Vec<EvaluationSymbolPtr> {
+    /// Returns what `evaluation` leads to, followed up to `until`.
+    pub fn follow_ref(evaluation: &EvaluationSymbolPtr, session: &mut SessionInfo, context: Option<&Context>, until: FollowUntil) -> Vec<EvaluationSymbolPtr> {
         /// Symbol Identity inside follow_ref
         /// SymbolKey + instance + context (identity keys only)
         #[derive(Hash, PartialEq, Eq)]
@@ -1481,11 +1489,14 @@ impl SymbolTable {
             instance: Option<bool>,
             context: Context,
         }
-        let default_result = match filter_on_tree.as_ref() {
+        let stop_on_tree_syms = match until {
+            FollowUntil::Symbol(files, content) => Some(session.sync_odoo.get_symbol("", (files, content), u32::MAX)),
+            _ => None,
+        };
+        let default_result = match stop_on_tree_syms {
             Some(_) => vec![],
             None => vec![evaluation.clone()],
         };
-        let stop_on_tree_syms = filter_on_tree.map(|tree| session.sync_odoo.get_symbol("", tree, u32::MAX));
         if matches!(stop_on_tree_syms.as_ref(), Some(syms) if syms.is_empty()) {
             // can't find the tree symbol, stop here
             return default_result;
@@ -1497,7 +1508,7 @@ impl SymbolTable {
         let Some(symbol_key) = w.weak.upgrade(session.st()) else {
             return default_result;
         };
-        if stop_on_value
+        if until == FollowUntil::Value
             && let Some(evals) = session.st().evaluations(symbol_key) {
                 for eval in evals.iter() {
                     if eval.value.is_some() {
@@ -1507,7 +1518,7 @@ impl SymbolTable {
             }
         let can_eval_external = !session.st().is_external(symbol_key);
         //return a list of all possible evaluation: a weak ptr to the final symbol, and a bool indicating if this is an instance or not
-        let mut work_queue: VecDeque<_> = Self::next_refs(session, symbol_key, context, &w.context, stop_on_type).into_iter().collect();
+        let mut work_queue: VecDeque<_> = Self::next_refs(session, symbol_key, context, &w.context, until).into_iter().collect();
         if work_queue.is_empty() {
             return default_result;
         }
@@ -1552,10 +1563,13 @@ impl SymbolTable {
                     // let sym = sym_key.borrow();
                     // let var = sym.as_variable();
                     let var = &session.st()[v];
-                    if (stop_on_type && matches!(next_ref_weak.is_instance(), Some(false)) && !var.is_import_variable) ||
-                        (stop_on_value && var.evaluations.len() == 1 && var.evaluations[0].value.is_some()) ||
-                        (max_scope.is_some() && !session.st().has_in_parents(sym_key, max_scope.unwrap(), true)) {
-                        // current evaluation is final
+                    let is_final = match until {
+                        FollowUntil::End | FollowUntil::Symbol(..) => false,
+                        FollowUntil::Type => next_ref_weak.is_instance() == Some(false) && !var.is_import_variable,
+                        FollowUntil::Value => var.evaluations.len() == 1 && var.evaluations[0].value.is_some(),
+                        FollowUntil::OutOfScope(scope) => !session.st().has_in_parents(sym_key, scope, true),
+                    };
+                    if is_final {
                         results.push(current_eval);
                         continue;
                     }
@@ -1579,7 +1593,7 @@ impl SymbolTable {
                     // enqueue evaluations to follow, replacing current evaluation
                     work_queue.extend(Self::propagate_instance(next_sym_refs, next_ref_weak_instance));
                 },
-                SymbolKey::Class(c) if !stop_on_type => {
+                SymbolKey::Class(c) if until != FollowUntil::Type => {
                     //On class, follow descriptor declarations
                     let next_sym_refs = Self::next_refs_class(session, c, context, &next_ref_weak.context);
                     if next_sym_refs.is_empty() {
@@ -1919,7 +1933,7 @@ impl SymbolTable {
         let evaluations = var_symbol.evaluations.clone();
         for eval in evaluations {
             let symbol = eval.symbol.get_symbol(session, None,  &mut vec![], None);
-            let eval_weaks = Self::follow_ref(&symbol, session, None, true, false, None, None);
+            let eval_weaks = Self::follow_ref(&symbol, session, None, FollowUntil::Type);
             for eval_weak in eval_weaks.iter() {
                 if let Some(key) = eval_weak.upgrade_weak(&session.sync_odoo.symbol_table)
                     && Self::is_field_class(session, key) {
@@ -1942,7 +1956,7 @@ impl SymbolTable {
         let evals = var_symbol.evaluations.clone();
         for eval in evals.iter() {
             let symbol = eval.symbol.get_symbol(session, None,  &mut vec![], None);
-            let eval_weaks = Self::follow_ref(&symbol, session, None, true, false, None, None);
+            let eval_weaks = Self::follow_ref(&symbol, session, None, FollowUntil::Type);
             for eval_weak in eval_weaks.iter() {
                 if let Some(key) = eval_weak.upgrade_weak(&session.sync_odoo.symbol_table)
                     && matches!(key, SymbolKey::Function(_)) {
@@ -2047,7 +2061,7 @@ impl SymbolTable {
         let evaluations = session.st()[v].evaluations.clone();
         for eval in evaluations.iter() {
             let symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
-            let eval_weaks = Self::follow_ref(&symbol, session, None, true, false, None, None);
+            let eval_weaks = Self::follow_ref(&symbol, session, None, FollowUntil::Type);
             for eval_weak in eval_weaks.iter() {
                 if let Some(symbol) = eval_weak.upgrade_weak(session.st())
                     && Self::is_specific_field_class(session, symbol, field_names){
@@ -2287,7 +2301,7 @@ impl SymbolTable {
         let mut targets = HashSet::default();
         for evaluation in evaluations.iter() {
             let symbol = evaluation.symbol.get_symbol(session, None, &mut vec![], None);
-            for followed in SymbolTable::follow_ref(&symbol, session, None, false, false, None, None) {
+            for followed in SymbolTable::follow_ref(&symbol, session, None, FollowUntil::End) {
                 if let Some(target) = followed.upgrade_weak(session.st())
                     && matches!(target, SymbolKey::Class(_) | SymbolKey::Namespace(_) | SymbolKey::PythonPackage(_)
                         | SymbolKey::Module(_) | SymbolKey::File(_) | SymbolKey::Function(_))

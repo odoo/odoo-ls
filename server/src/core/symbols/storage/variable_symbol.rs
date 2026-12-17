@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_table_impl::FollowUntil;
 use ruff_text_size::TextRange;
 
 use crate::{
@@ -75,7 +76,7 @@ impl VariableSymbol {
             // To be able to follow related fields, we need to have the base_attr set in order to find the __get__ hook in next_refs
             // we update the context here for the case where we are coming from a decorator for example.
             let context = Context::from_iter([(ContextKey::BaseAttr, ContextValue::SYMBOL(parent.into()))]);
-            let eval_weaks = SymbolTable::follow_ref(&symbol, session, Some(&context), false, false, None, None);
+            let eval_weaks = SymbolTable::follow_ref(&symbol, session, Some(&context), FollowUntil::End);
             for eval_weak in eval_weaks.iter() {
                 if let Some(symbol) = eval_weak.upgrade_weak(session.st()) {
                     if ["Many2one", "One2many", "Many2many"].contains(&session.st().name(symbol).as_str()) {

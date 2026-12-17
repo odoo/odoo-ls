@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_table_impl::FollowUntil;
 use std::fmt::Display;
 
 use itertools::Itertools;
@@ -97,7 +98,7 @@ fn get_function_type_info(
         let func_eval = session.st()[function_key].evaluations.clone();
         let type_names: Vec<_> = func_eval.iter().flat_map(|eval|{
             let eval_symbol = eval.symbol.get_symbol_weak_transformed(session, ctx.as_ref(), &mut vec![], None);
-            let weak_eval_symbols = SymbolTable::follow_ref(&eval_symbol, session, ctx.as_ref(), false, false, None, None);
+            let weak_eval_symbols = SymbolTable::follow_ref(&eval_symbol, session, ctx.as_ref(), FollowUntil::End);
             weak_eval_symbols.iter().map(|weak_eval_symbol| match weak_eval_symbol.upgrade_weak(session.st()) {
                 //if fct is a variable, it means that evaluation is None.
                 Some(s_type) if s_type.typ() != SymType::VARIABLE => session.st().repr(s_type).to_string(),

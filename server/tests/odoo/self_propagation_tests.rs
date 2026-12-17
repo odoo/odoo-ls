@@ -1,3 +1,4 @@
+use odoo_ls_server::core::symbols::symbol_table_impl::FollowUntil;
 use std::path::Path;
 
 use odoo_ls_server::{core::{odoo::SyncOdoo, symbols::{symbol_keys::SymbolKey, storage::SymbolTable}}, threads::SessionInfo, utils::PathSanitizer};
@@ -20,10 +21,7 @@ pub fn test_self_propagation(mut session: SessionInfo) {
                     &eval.symbol.get_symbol(session, None, &mut vec![], None),
                     session,
                     None,
-                    false,
-                    false,
-                    None,
-                    None
+                    FollowUntil::End
                 )
             )
             .collect::<Vec<_>>()

@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberFlag, MemberKind};
 use crate::core::entry_point::EntryPointKey;
 use crate::core::diagnostics::Diag;
 use crate::core::diagnostics::create_diag;
@@ -892,7 +892,7 @@ impl PythonArchEvalHooks {
             diagnostics.extend(diags);
             let mut followed_evals = vec![];
             for eval in dec_evals {
-                followed_evals.extend(SymbolTable::follow_ref(&eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, true, false, None, None));
+                followed_evals.extend(SymbolTable::follow_ref(&eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, FollowUntil::Type));
             }
             for decorator_eval in followed_evals {
                 let EvaluationSymbolPtr::WEAK(decorator_eval_sym_weak) = decorator_eval else {

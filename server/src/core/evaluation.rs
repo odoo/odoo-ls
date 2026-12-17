@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberFlag, MemberKind};
 use crate::core::build_scheduler::BuildScheduler;
 use crate::core::diagnostics::{Diag, DiagnosticCode, create_diag};
 use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
@@ -290,7 +290,7 @@ fn resolve_super_class_args(
         let Some(class_sym) = class_sym_weak_eval.weak.upgrade(session.st()) else { continue };
         let resolved = SymbolTable::follow_ref(
             &EvaluationSymbolPtr::WEAK(EvaluationSymbolWeak::new(class_sym, None, false)),
-            session, None, false, false, None, None,
+            session, None, FollowUntil::End,
         );
         hits.extend(resolved.iter().filter(|r| r.has_weak()).filter_map(|r| {
             let w = r.get_weak();
@@ -463,7 +463,7 @@ impl Evaluation {
             EvaluationSymbolPtr::WEAK(_) => {
                 //take the weak by get_symbol instead of the match
                 let symbol_eval = self.symbol.get_symbol(session, None, &mut vec![], Some(function.into()));
-                let out_of_scope = SymbolTable::follow_ref(&symbol_eval, session, None, false, false, None, Some(function.into()));
+                let out_of_scope = SymbolTable::follow_ref(&symbol_eval, session, None, FollowUntil::OutOfScope(function.into()));
                 for sym in out_of_scope {
                     if !sym.is_expired_if_weak(&session.sync_odoo.symbol_table) {
                         res.push(Evaluation {
@@ -492,7 +492,7 @@ impl Evaluation {
         if eval_symbol.is_expired_if_weak(session.st()) {
             return None;
         }
-        let evals = SymbolTable::follow_ref(&eval_symbol, session, context, false, true, None, None);
+        let evals = SymbolTable::follow_ref(&eval_symbol, session, context, FollowUntil::Value);
         if evals.len() != 1 { return None; }
         let eval = &evals[0];
         let EvaluationSymbolPtr::WEAK(w) = eval else { return None; };
@@ -838,7 +838,7 @@ impl Evaluation {
                 }
                 let base_eval_ptrs: Vec<EvaluationSymbolPtr> = base_evals.iter().flat_map(|base_eval| {
                     let base_sym_weak_eval_base = base_eval.symbol.get_symbol(session, Some(context), &mut diagnostics, None);
-                    SymbolTable::follow_ref(&base_sym_weak_eval_base, session, Some(context), true, false, None, None)
+                    SymbolTable::follow_ref(&base_sym_weak_eval_base, session, Some(context), FollowUntil::Type)
                 }).collect();
 
                 let mut call_argument_diagnostics = Vec::new();
@@ -879,7 +879,7 @@ impl Evaluation {
                                                 let object_or_type_weak_eval = SymbolTable::follow_ref(
                                                     &object_or_type_eval[0].symbol.get_symbol(
                                                         session, Some(context), &mut diagnostics, Some(parent)),
-                                                        session, None, false, false, None, None);
+                                                        session, None, FollowUntil::End);
                                                 Some(
                                                     object_or_type_weak_eval.first()
                                                         .filter(|r| r.has_weak())
@@ -1072,7 +1072,7 @@ impl Evaluation {
                     if base_ref.is_expired_if_weak(session.st()) {
                         return AnalyzeAstResult::from_only_diagnostics(diagnostics);
                     }
-                    let bases = SymbolTable::follow_ref(&base_ref, session, Some(context), false, false, None, None);
+                    let bases = SymbolTable::follow_ref(&base_ref, session, Some(context), FollowUntil::End);
                     for ibase in bases.iter() {
                         let base_is_self = matches!(ibase, EvaluationSymbolPtr::SELF(_));
                         let base_loc = ibase.upgrade_weak(session.st());
@@ -1199,7 +1199,7 @@ impl Evaluation {
                     if base.is_expired_if_weak(session.st()) {
                         continue;
                     }
-                    for followed in SymbolTable::follow_ref(&base, session, None, false, false, None, None) {
+                    for followed in SymbolTable::follow_ref(&base, session, None, FollowUntil::End) {
                         if !followed.has_weak() {
                             continue;
                         }
@@ -1345,7 +1345,7 @@ impl Evaluation {
                 diagnostics.extend(diags);
                 for base in bases.into_iter(){
                     let base_sym_weak_eval= base.symbol.get_symbol_weak_transformed(session, Some(context), &mut diagnostics, None);
-                    let base_eval_ptrs = SymbolTable::follow_ref(&base_sym_weak_eval, session, Some(context), true, false, None, None);
+                    let base_eval_ptrs = SymbolTable::follow_ref(&base_sym_weak_eval, session, Some(context), FollowUntil::Type);
                     for base_eval_ptr in base_eval_ptrs.iter() {
                         let EvaluationSymbolPtr::WEAK(base_sym_weak_eval) = base_eval_ptr else {continue};
                         let Some(base_sym) = base_sym_weak_eval.weak.upgrade(session.st()) else {continue};

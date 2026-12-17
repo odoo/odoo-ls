@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberFlag, MemberKind};
 use itertools::Itertools;
 use ruff_python_ast::{Arguments, Expr, ExprCall, ExprStringLiteral};
 use ruff_text_size::Ranged;
@@ -101,10 +101,7 @@ fn resolve_callables(
             &eval.symbol.get_symbol(session, None, &mut vec![], None),
             session,
             None,
-            true,
-            false,
-            None,
-            None,
+            FollowUntil::Type,
         );
         callables.extend(followed_evals.into_iter().filter_map(|followed_eval| {
             match followed_eval {

@@ -1,3 +1,4 @@
+use odoo_ls_server::core::symbols::symbol_table_impl::FollowUntil;
 use odoo_ls_server::{
     core::{
         evaluation::Evaluation, file_mgr::FileInfoKey, symbols::{storage::SymbolTable, symbol_keys::{SourceFileKey, SymbolKey}},
@@ -54,10 +55,7 @@ pub fn resolve_evaluation_types(session: &mut SessionInfo, evals: &[Evaluation])
                 &eval.symbol.get_symbol(session, None, &mut vec![], None),
                 session,
                 None,
-                false,
-                false,
-                None,
-                None,
+                FollowUntil::End,
             )
         })
         .collect::<Vec<_>>()
@@ -104,10 +102,7 @@ pub fn get_resolved_symbols_at_position(
                 eval.symbol.get_symbol_ptr(),
                 session,
                 None,
-                false,
-                false,
-                None,
-                None,
+                FollowUntil::End,
             )
         })
         .collect::<Vec<_>>()
