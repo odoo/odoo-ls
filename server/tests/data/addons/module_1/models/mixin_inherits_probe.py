@@ -53,3 +53,25 @@ class InheritsThenInheritProbe(models.Model):
 
     def use_inherited_target_method(self):
         return self.target_method
+
+
+class SharedPythonBase:
+    def shared_method(self):
+        return True
+
+
+class SharedBaseTargetProbe(SharedPythonBase, models.Model):
+    _name = "module_1.shared_base_target_probe"
+    _description = "Shared Base Target Probe"
+
+
+class SharedBaseDelegateProbe(models.Model, SharedPythonBase):
+    _name = "module_1.shared_base_delegate_probe"
+    _description = "Shared Base Delegate Probe"
+    _inherits = {"module_1.shared_base_target_probe": "target_id"}
+
+    target_id = fields.Many2one("module_1.shared_base_target_probe")
+    computed = fields.Boolean(compute="shared_method")
+
+    def use_shared_method(self):
+        return self.shared_method()

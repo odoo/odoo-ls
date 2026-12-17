@@ -99,6 +99,33 @@ pub fn test_inherits_of_mixin(mut session: SessionInfo) {
     assert!(labels.iter().any(|l| l == "target_method"), "target_method should be completed through _inherit, got: {labels:?}");
 }
 
+/// A Python class extended by a model and by its `_inherits` model gives its methods to the model.
+pub fn test_python_base_shared_with_inherits(mut session: SessionInfo) {
+    let test_file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join("addons")
+        .join("module_1")
+        .join("models")
+        .join("mixin_inherits_probe.py")
+        .sanitize();
+    let content = std::fs::read_to_string(&test_file).unwrap();
+    let file_info = session.file_mgr().get_file_info(&test_file).unwrap();
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&test_file))
+        .expect("Failed to get file symbol");
+    let (method_decl, _) = find_position(&content, "class SharedPythonBase", "def shared_method");
+
+    for reference in ["compute=\"shared_method\"", "self.shared_method()"] {
+        let (line, character) = find_position(&content, "class SharedBaseDelegateProbe", reference);
+        let name_offset = reference.find("shared_method").unwrap() as u32;
+        let lines: Vec<u32> = common::get_definition_locs(&mut session, file_symbol, file_info, line, character + name_offset + 1)
+            .into_iter()
+            .map(|l| l.target_range.start.line)
+            .collect();
+        assert_eq!(lines, [method_decl], "`{reference}` should lead to the method of the shared Python class");
+    }
+}
+
 /// In XML, `<field name="..."/>` resolves the fields given by `_inherits` (through a mixin, and recursively),
 /// in views as in records. `<button name="..."/>` does not resolve methods given by `_inherits`.
 pub fn test_inherits_of_mixin_xml(mut session: SessionInfo) {
