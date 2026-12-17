@@ -8,7 +8,7 @@ use tracing::{debug, trace, warn};
 
 use crate::core::diagnostics::{Diag, DiagnosticCode, create_diag};
 use crate::core::entry_point::{EntryPointKey, EntryPointType};
-use crate::core::symbols::symbol_table_impl::{MemberCache, MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberCache, MemberFlag, MemberKind};
 use crate::core::symbols::{ModuleSymbol, SymbolMgr};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::symbol_keys::{BuildableSymbolKey, ClassKey, FunctionKey, ModuleKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey, VariableKey};
@@ -381,7 +381,7 @@ impl PythonArchEval {
     fn check_for_cyclic_evaluation(&mut self, session: &mut SessionInfo, sym_ref: SymbolKey, from_sym: VariableKey) -> bool {
         let syms_followed = SymbolTable::follow_ref(&EvaluationSymbolPtr::WEAK(EvaluationSymbolWeak::new(
             sym_ref, None, false
-        )), session, None, false, false, None, None);
+        )), session, None, FollowUntil::End);
         for sym in syms_followed {
             let Some(sym) = sym.upgrade_weak(session.st()) else { continue };
             if sym == from_sym {
@@ -668,7 +668,7 @@ impl PythonArchEval {
             }
             let eval_base = &eval_base[0];
             let eval_symbol = eval_base.symbol.get_symbol(session, None, &mut vec![], None);
-            let ref_sym = SymbolTable::follow_ref(&eval_symbol, session, None, false, true, None, None);
+            let ref_sym = SymbolTable::follow_ref(&eval_symbol, session, None, FollowUntil::Value);
             if ref_sym.len() > 1 {
                 self.diagnostics.extend(create_diag(session, DiagnosticCode::OLS01003, &[&AstUtils::flatten_expr(base)], base.range()));
                 continue;
@@ -849,7 +849,7 @@ impl PythonArchEval {
                         self.diagnostics.extend(diags);
                         for eval_iter in eval_iter_node.iter() {
                             let eval_symbol = eval_iter.symbol.get_symbol(session, None, &mut vec![], None);
-                            let symbol_eval = SymbolTable::follow_ref(&eval_symbol, session, None, false, false, None, None);
+                            let symbol_eval = SymbolTable::follow_ref(&eval_symbol, session, None, FollowUntil::End);
                             if symbol_eval.is_empty() { //usually we expect follow_ref to return something, but that's not the case right now. This guard prevents crashes.
                                 continue;
                             }
@@ -878,7 +878,7 @@ impl PythonArchEval {
                             let eval = &eval_iter_node[0];
                             let eval_symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
                             if !eval_symbol.is_expired_if_weak(session.st()) {
-                                let symbol_eval = SymbolTable::follow_ref(&eval_symbol, session, None, false, false, None, None);
+                                let symbol_eval = SymbolTable::follow_ref(&eval_symbol, session, None, FollowUntil::End);
                                 if symbol_eval.len() == 1 && let Some(symbol_type) = symbol_eval[0].upgrade_weak(session.st())
                                     && matches!(symbol_type, SymbolKey::Class(_)) {
                                         let (iters, _) = SymbolTable::get_member_symbol(session, symbol_type, "__iter__", None, MemberKind::Any, MemberFlag::PreventComodel);
@@ -1049,10 +1049,7 @@ impl PythonArchEval {
                     &evaluation.symbol.get_symbol(session, None, diagnostics, None),
                     session,
                     None,
-                    false,
-                    false,
-                    Some((&["typing"], &["Self"])),
-                    None
+                    FollowUntil::Symbol(&["typing"], &["Self"])
                 ).is_empty()
             ){
                 if let Some(base) = session.st().get_in_parents(func_sym.into(), &[SymType::CLASS], true) {

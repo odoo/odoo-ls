@@ -8,7 +8,7 @@ use crate::core::entry_point::EntryPointKey;
 use crate::core::evaluation_context::{ContextKey, ContextValue};
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::file_mgr::Ast;
-use crate::core::symbols::symbol_table_impl::{MemberCache, MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberCache, MemberFlag, MemberKind};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::symbol_keys::{ClassKey, ModelSymbolKey, ModuleKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey};
@@ -391,7 +391,7 @@ impl PythonValidator {
             let evals = session.st()[v].evaluations.clone();
             for eval in evals.iter() {
                 let symbol = eval.symbol.get_symbol(session, None,  &mut vec![], None);
-                let eval_weaks = SymbolTable::follow_ref(&symbol, session, None, true, false, None, None);
+                let eval_weaks = SymbolTable::follow_ref(&symbol, session, None, FollowUntil::Type);
                 for eval_weak in eval_weaks {
                     let Some(symbol) = eval_weak.upgrade_weak(session.st()) else {continue};
                     if !SymbolTable::is_field_class(session, symbol) {
@@ -419,7 +419,7 @@ impl PythonValidator {
                                     sym,
                                     None,
                                     false,
-                                )), session, None, true, true, None, None);
+                                )), session, None, FollowUntil::Type);
                                 related_eval_weaks.iter().any(|related_eval_weak|{
                                     let Some(related_field_class_sym) = related_eval_weak.upgrade_weak(session.st()) else {
                                         return false
@@ -559,10 +559,7 @@ impl PythonValidator {
                                         &eval.symbol.get_symbol(session, None, &mut vec![], None),
                                         session,
                                         None,
-                                        true,
-                                        false,
-                                        None,
-                                        None,
+                                        FollowUntil::Type,
                                     );
                                     comodel_eval_weaks.extend(followed);
                                 }

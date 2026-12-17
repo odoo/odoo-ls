@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberFlag, MemberKind};
 use super::features_utils::TypeInfo;
 use crate::constants::{OYarn, SymType};
 use crate::core::evaluation::{
@@ -546,7 +546,7 @@ fn complete_decorator_call(
     let mut followed_evals = vec![];
     for eval in dec_evals {
         followed_evals.extend(
-            SymbolTable::follow_ref(&eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, true, false, None, None)
+            SymbolTable::follow_ref(&eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, FollowUntil::Type)
         );
     }
     for decorator_eval in followed_evals{
@@ -583,7 +583,7 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
     let from_module = session.st().find_module(file);
     let callable_evals = Evaluation::eval_from_ast(session, &expr_call.func, scope, &expr_call.func.range().start(), false, &mut vec![]).0;
     let callable_eval_sym_ptrs = callable_evals.iter().flat_map(|callable_eval|
-        SymbolTable::follow_ref(&callable_eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, false, false, None, None)
+        SymbolTable::follow_ref(&callable_eval.symbol.get_symbol(session, None, &mut vec![], None), session, None, FollowUntil::End)
     ).collect::<Vec<_>>();
     let (arg_index, value, keyword_name) = if let Some((index, arg)) = expr_call.arguments.args.iter().find_position(|arg|
         offset > arg.range().start().to_usize() && offset <= arg.range().end().to_usize())
@@ -895,7 +895,7 @@ fn complete_attribut(session: &mut SessionInfo, file: SourceFileKey, attr: &Expr
             //TODO shouldn't we set and clean context here?
             let parent_sym_eval = parent_eval.symbol.get_symbol(session, None, &mut vec![], Some(scope));
             if !parent_sym_eval.is_expired_if_weak(session.st()) {
-                let parent_sym_types = SymbolTable::follow_ref(&parent_sym_eval, session, None, false, false, None, None);
+                let parent_sym_types = SymbolTable::follow_ref(&parent_sym_eval, session, None, FollowUntil::End);
                 let super_flag = if parent_sym_eval.get_weak().is_super { MemberFlag::IsSuper } else { MemberFlag::empty() };
                 for parent_sym_type in parent_sym_types.iter() {
                     let Some(parent_sym) = parent_sym_type.upgrade_weak(session.st()) else {continue};
@@ -916,7 +916,7 @@ fn complete_subscript(session: &mut SessionInfo, file: SourceFileKey, expr_subsc
     for eval in subscripted.iter() {
         let eval_symbol = eval.symbol.get_symbol(session, None, &mut vec![], Some(scope));
         if !eval_symbol.is_expired_if_weak(session.st()) {
-            let symbol_types = SymbolTable::follow_ref(&eval_symbol, session, None, false, false, None, None);
+            let symbol_types = SymbolTable::follow_ref(&eval_symbol, session, None, FollowUntil::End);
             for symbol_type in symbol_types.iter() {
                 if let Some(symbol_type) = symbol_type.upgrade_weak(session.st()) {
                     let get_item = session.st().get_symbol(symbol_type, (&[], &["__getitem__"]), u32::MAX);
@@ -1197,10 +1197,7 @@ fn build_completion_item_from_symbols(session: &mut SessionInfo, symbols: Vec<Sy
                 &EvaluationSymbolPtr::WEAK(EvaluationSymbolWeak::new(symbol, None, false)),
                 session,
                 None,
-                false,
-                false,
-                None,
-                None,
+                FollowUntil::End,
             );
             evaluations.into_iter().map(move |eval| (eval, r#type))
         })

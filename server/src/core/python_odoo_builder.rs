@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberFlag, MemberKind};
 use ruff_python_ast::Expr;
 use tracing::error;
 
@@ -385,7 +385,7 @@ impl PythonOdooBuilder {
             };
             for eval in evals.clone() {
                 let eval_sym_ptr = eval.symbol.get_symbol(session, None,  &mut vec![], None);
-                let eval_ptrs = SymbolTable::follow_ref(&eval_sym_ptr, session, None, true, false, None, None);
+                let eval_ptrs = SymbolTable::follow_ref(&eval_sym_ptr, session, None, FollowUntil::Type);
                 for eval_ptr in eval_ptrs.iter() {
                     let eval_weak = match &eval_ptr {
                         EvaluationSymbolPtr::WEAK(w) => w,

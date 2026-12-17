@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberFlag, MemberKind};
 use std::path::Path;
 
 use lsp_types::{LocationLink, Range};
@@ -144,7 +144,7 @@ impl GotoUtils {
             return;
         };
         let (analyse_ast_result, _range) = AstUtils::get_symbol_from_expr(session, file_symbol, &ExprOrIdent::Expr(&attr_expr.value), offset as u32);
-        let eval_ptrs = analyse_ast_result.evaluations.iter().flat_map(|eval| SymbolTable::follow_ref(eval.symbol.get_symbol_ptr(), session, None, false, false, None, None)).collect::<Vec<_>>();
+        let eval_ptrs = analyse_ast_result.evaluations.iter().flat_map(|eval| SymbolTable::follow_ref(eval.symbol.get_symbol_ptr(), session, None, FollowUntil::End)).collect::<Vec<_>>();
         let maybe_module = session.st().find_module(file_symbol);
         for eval_ptr in eval_ptrs.iter() {
             let Some(symbol) = eval_ptr.upgrade_weak(session.st()) else {

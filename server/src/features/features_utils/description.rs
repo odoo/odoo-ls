@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_table_impl::FollowUntil;
 use itertools::Itertools;
 use ruff_text_size::TextRange;
 use crate::core::file_mgr::FileMgr;
@@ -173,7 +174,7 @@ pub fn build_markdown_description(
             continue;
         }
         let context = &eval_symbol.get_weak().context;
-        let evaluation_ptrs = SymbolTable::follow_ref(&eval_symbol, session, Some(context), false, false, None, None);
+        let evaluation_ptrs = SymbolTable::follow_ref(&eval_symbol, session, Some(context), FollowUntil::End);
         let symbol_type = symbol.typ();
         let symbol_name = session.st().name(symbol).clone();
         let from_module = session.st().find_module(symbol);

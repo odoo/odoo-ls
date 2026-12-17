@@ -19,7 +19,7 @@ use crate::core::file_mgr::FileInfoKey;
 use crate::core::import_resolver::resolve_import_stmt;
 use crate::core::python_arch_builder_hooks::PythonArchBuilderHooks;
 use crate::core::python_utils;
-use crate::core::symbols::symbol_table_impl::MemberCache;
+use crate::core::symbols::symbol_table_impl::{FollowUntil, MemberCache};
 use crate::core::symbols::Buildable;
 use crate::core::symbols::symbol_keys::{FunctionKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey};
 use crate::core::symbols::storage::SymbolTable;
@@ -198,7 +198,7 @@ impl PythonArchBuilder {
                     if let Some(all) = session.st().get_content_symbol(import_symbol, "__all__", u32::MAX).symbols.first().copied() {
                         let all_value = SymbolTable::follow_ref(&EvaluationSymbolPtr::WEAK(EvaluationSymbolWeak::new(
                             all, None, false
-                        )), session, None, false, true, None, None);
+                        )), session, None, FollowUntil::Value);
                         if let Some(all_value_first) = all_value.first() {
                             if !all_value_first.is_expired_if_weak(session.st()) {
                                 let all_upgraded = all_value_first.upgrade_weak(session.st());
