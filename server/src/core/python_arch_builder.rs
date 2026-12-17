@@ -243,12 +243,14 @@ impl PythonArchBuilder {
                             }
                         }
                         for (name, evaluations) in import_variables_to_create {
-                            let evaluated_type = &evaluations[0].symbol;
-                            let evaluated_type = evaluated_type.get_symbol_as_weak(session, None, &mut self.diagnostics, None).weak;
-                            if let Some(evaluated_type) = evaluated_type.upgrade(session.st()) {
-                                let evaluated_type_file = session.st().get_file(evaluated_type).unwrap();
-                                if !(self.file == evaluated_type_file) {
-                                    session.st_mut().add_dependency(self.file, evaluated_type_file, self.current_step, BuildSteps::ARCH);
+                            // A name the imported file binds only on an exiting path resolves to nothing.
+                            if let Some(evaluation) = evaluations.first() {
+                                let evaluated_type = evaluation.symbol.get_symbol_as_weak(session, None, &mut self.diagnostics, None).weak;
+                                if let Some(evaluated_type) = evaluated_type.upgrade(session.st()) {
+                                    let evaluated_type_file = session.st().get_file(evaluated_type).unwrap();
+                                    if !(self.file == evaluated_type_file) {
+                                        session.st_mut().add_dependency(self.file, evaluated_type_file, self.current_step, BuildSteps::ARCH);
+                                    }
                                 }
                             }
                             let variable_key = session.st_mut().add_new_variable(*self.sym_stack.last().unwrap(), &name, import_result.range);

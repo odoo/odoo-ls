@@ -357,3 +357,12 @@ pub fn test_star_import_on_disk_dir_does_not_panic(mut session: SessionInfo) {
     let path = env::current_dir().unwrap().join("tests/data/python/disk_dir_import/star_import.py").sanitize();
     common::prepare_custom_entry_point(&mut session, path.as_str());
 }
+
+/// A name bound only on an exiting path resolves to nothing, which must not panic on import.
+pub fn test_star_import_of_unreachable_name_does_not_panic(mut session: SessionInfo) {
+    let path = env::current_dir().unwrap().join("tests/data/python/star_import_unreachable/importer.py").sanitize();
+    common::prepare_custom_entry_point(&mut session, path.as_str());
+    // Without this the test would pass even if the star import had resolved nothing at all.
+    let bound = session.sync_odoo.get_symbol(path.as_str(), (&[], &["bound_normally"]), u32::MAX);
+    assert!(!bound.is_empty(), "the star import should have brought in `bound_normally`");
+}

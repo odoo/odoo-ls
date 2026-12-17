@@ -18,7 +18,8 @@ use crate::{
     common::{build_once_run_isolated, setup_server},
     test_basics::{
         test_ann_assign_invalid_target, test_assigns, test_custom_entry_point, test_no_main_entry,
-        test_sections, test_star_import_on_disk_dir_does_not_panic,
+        test_sections, test_star_import_of_unreachable_name_does_not_panic,
+        test_star_import_on_disk_dir_does_not_panic,
     },
     test_buildsteps::{
         test_build_now_on_previous_step_is_noop,
@@ -107,6 +108,7 @@ fn test_basics() {
         &test_ann_assign_invalid_target,
         &test_sections,
         &test_star_import_on_disk_dir_does_not_panic,
+        &test_star_import_of_unreachable_name_does_not_panic,
     ]);
 }
 
