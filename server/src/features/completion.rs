@@ -1,3 +1,4 @@
+use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
 use super::features_utils::TypeInfo;
 use crate::constants::{OYarn, SymType};
 use crate::core::evaluation::{
@@ -799,9 +800,9 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
                 }
                 match expected_type {
                     ExpectedType::SIMPLE_FIELD(maybe_field_type) => add_model_attributes(
-                        session, &mut items, current_module, parent_class.into(), false, true, false, expr_string_literal.value.to_str(), maybe_field_type),
+                        session, &mut items, current_module, parent_class.into(), MemberKind::Fields, MemberFlag::empty(), expr_string_literal.value.to_str(), maybe_field_type),
                     ExpectedType::METHOD_NAME =>  add_model_attributes(
-                        session, &mut items, current_module, parent_class.into(), false, false, true, expr_string_literal.value.to_str(), &None),
+                        session, &mut items, current_module, parent_class.into(), MemberKind::Methods, MemberFlag::empty(), expr_string_literal.value.to_str(), &None),
                     ExpectedType::NESTED_FIELD(maybe_field_type) => add_nested_field_names(
                         session, &mut items, current_module, expr_string_literal.value.to_str(), parent_class.into(), false, maybe_field_type),
                     _ => unreachable!()
@@ -815,7 +816,7 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
                 // Needs deploying Odoo and checking
                 let main_syms = session.model_mgr()[model].get_main_symbols(session, current_module).collect::<Vec<_>>();
                 main_syms.iter().filter_map(|s| s.as_class_key()).for_each(|class_key| {
-                    add_model_attributes(session, &mut items, current_module, class_key.into(), false, true, false, expr_string_literal.value.to_str(), &Some(Sy!("Many2one")))
+                    add_model_attributes(session, &mut items, current_module, class_key.into(), MemberKind::Fields, MemberFlag::empty(), expr_string_literal.value.to_str(), &Some(Sy!("Many2one")))
                 });
             },
             ExpectedType::XML_ID(model_filter) => {
@@ -895,9 +896,10 @@ fn complete_attribut(session: &mut SessionInfo, file: SourceFileKey, attr: &Expr
             let parent_sym_eval = parent_eval.symbol.get_symbol(session, None, &mut vec![], Some(scope));
             if !parent_sym_eval.is_expired_if_weak(session.st()) {
                 let parent_sym_types = SymbolTable::follow_ref(&parent_sym_eval, session, None, false, false, None, None);
+                let super_flag = if parent_sym_eval.get_weak().is_super { MemberFlag::IsSuper } else { MemberFlag::empty() };
                 for parent_sym_type in parent_sym_types.iter() {
                     let Some(parent_sym) = parent_sym_type.upgrade_weak(session.st()) else {continue};
-                    add_model_attributes(session, &mut items, from_module, parent_sym, parent_sym_eval.get_weak().is_super, false, false, attr.attr.id.as_str(), &None)
+                    add_model_attributes(session, &mut items, from_module, parent_sym, MemberKind::Any, super_flag, attr.attr.id.as_str(), &None)
                 }
             }
         }
@@ -1098,11 +1100,9 @@ fn add_nested_field_names(
             let all_symbols = SymbolTable::all_members(
                 base_symbol,
                 session,
-                true,
-                true,
-                false,
                 from_module,
-                false,
+                MemberKind::Fields,
+                MemberFlag::empty(),
             );
             for (symbol_name, symbols) in all_symbols {
                 if symbol_name.starts_with(name) {
@@ -1153,20 +1153,17 @@ fn add_model_attributes(
     items: &mut Vec<CompletionItem>,
     from_module: Option<ModuleKey>,
     parent_sym: SymbolKey, // always ClassKey?
-    is_super: bool,
-    only_fields: bool,
-    only_methods: bool,
+    kind: MemberKind,
+    flags: MemberFlag,
     attribute_name: &str,
     specific_field_type: &Option<OYarn>,
 ){
     let all_symbols = SymbolTable::all_members(
         parent_sym,
         session,
-        true,
-        only_fields,
-        only_methods,
         from_module,
-        is_super,
+        kind,
+        flags,
     );
     for (symbol_name, symbols) in all_symbols {
         //we could use symbol_name to remove duplicated names, but it would hide functions vs variables

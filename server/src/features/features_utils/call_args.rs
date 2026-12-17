@@ -1,4 +1,4 @@
-use crate::core::symbols::symbol_table_impl::MemberFlag;
+use crate::core::symbols::symbol_table_impl::{MemberFlag, MemberKind};
 use itertools::Itertools;
 use ruff_python_ast::{Arguments, Expr, ExprCall, ExprStringLiteral};
 use ruff_text_size::Ranged;
@@ -183,7 +183,8 @@ pub fn find_call_param(
                 callable_sym,
                 "__init__",
                 from_module,
-                MemberFlag::OnlyMethods,
+                MemberKind::Methods,
+                MemberFlag::empty(),
             )
             .0
             .first() else {
