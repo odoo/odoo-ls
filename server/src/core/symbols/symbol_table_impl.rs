@@ -2401,6 +2401,31 @@ impl SymbolTable {
         res
     }
 
+    /// Empties the narrowings `target`'s own ARCH_EVAL fills, keeping the entries ARCH declared.
+    pub(in crate::core) fn clear_narrowed_types(&mut self, target: SymbolKey) {
+        fn scopes_of(table: &SymbolTable, scope: FileContentParent, res: &mut Vec<FileContentParent>) {
+            res.push(scope);
+            for child in scope.children(table) {
+                if let SymbolKey::Class(class) = child {
+                    scopes_of(table, FileContentParent::Class(class), res);
+                }
+            }
+        }
+
+        let Ok(target) = FileContentParent::try_from(target) else { return };
+        let mut scopes = vec![];
+        scopes_of(self, target, &mut scopes);
+        for scope in scopes {
+            for per_section in scope.as_mut_symbol_mgr(self).narrowings_mut().values_mut() {
+                for narrowings in per_section.values_mut() {
+                    for narrowing in narrowings.iter_mut() {
+                        narrowing.evaluations.clear();
+                    }
+                }
+            }
+        }
+    }
+
     pub fn iter_classes(&self, key: SymbolKey) -> Vec<ClassKey> {
         let mut res = vec![];
 

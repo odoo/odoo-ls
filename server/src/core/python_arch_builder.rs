@@ -1,5 +1,5 @@
 use ruff_python_ast::{
-    Alias, AnyRootNodeRef, CmpOp, Expr, ExprBoolOp, ExprNamed, ExprTuple, FStringPartRef, Identifier, Parameters,
+    Alias, AnyRootNodeRef, BoolOp, CmpOp, Expr, ExprBoolOp, ExprNamed, ExprTuple, FStringPartRef, Identifier, Parameters,
     Pattern, Stmt, StmtAnnAssign, StmtAssign, StmtClassDef, StmtFor, StmtFunctionDef, StmtIf,
     StmtMatch, StmtTry, StmtWhile, StmtWith,
 };
@@ -21,6 +21,7 @@ use crate::core::python_arch_builder_hooks::PythonArchBuilderHooks;
 use crate::core::python_utils;
 use crate::core::symbols::symbol_table_impl::MemberCache;
 use crate::utils::HashSet;
+use crate::core::type_narrowing::{loop_exit_anchor, match_narrowing_checks, narrowing_anchor_after, TestOutcome};
 use crate::core::symbols::Buildable;
 use crate::core::symbols::symbol_keys::{FunctionKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey};
 use crate::core::symbols::storage::SymbolTable;
@@ -34,7 +35,7 @@ use super::odoo::SyncOdoo;
 use super::python_utils::AssignTargetType;
 use super::symbols::function_symbol::{Argument, ArgumentType};
 use super::symbols::ModuleSymbol;
-use super::symbols::symbol_mgr::SectionIndex;
+use super::symbols::symbol_mgr::{Narrowing, SectionIndex};
 
 #[derive(Debug)]
 pub struct PythonArchBuilder {
@@ -324,6 +325,8 @@ impl PythonArchBuilder {
                 },
                 Stmt::Assert(assert_stmt) => {
                     self.visit_expr(session, &assert_stmt.test);
+                    let scope = *self.sym_stack.last().unwrap();
+                    self.declare_narrowing_at(session, scope, &assert_stmt.test, narrowing_anchor_after(assert_stmt.range().end()), None, TestOutcome::Truthy);
                 },
                 Stmt::AugAssign(aug_assign_stmt) => {
                     self.visit_expr(session, &aug_assign_stmt.target);
@@ -349,24 +352,36 @@ impl PythonArchBuilder {
         }
     }
 
-    /// Short-circuiting means later operands can be skipped, and they may contain named
-    /// expressions: one section per operand, plus a trailing merge section for what follows.
-    fn visit_bool_op(&mut self, session: &mut SessionInfo, bool_op_expr: &ExprBoolOp) {
+    /// One section per operand, each a short-circuit boundary, plus a merge for what follows.
+    fn visit_bool_op(&mut self, session: &mut SessionInfo, bool_op_expr: &ExprBoolOp) -> Option<SectionIndex> {
         let scope = *self.sym_stack.last().unwrap();
         let mut prev_section = session.st().as_symbol_mgr(scope).get_last_index();
+        let mut prev_operand: Option<&Expr> = None;
+        let mut last_operand_section = None;
+        let prev_outcome = match bool_op_expr.op {
+            BoolOp::And => TestOutcome::Truthy,
+            BoolOp::Or => TestOutcome::Falsy,
+        };
         let cond_sections = bool_op_expr.values.iter().map(|expr|{
+            let narrow_section = prev_operand.and_then(|prev|
+                self.declare_narrowing_at(session, scope, prev, expr.range().start(), Some(SectionIndex::INDEX(prev_section)), prev_outcome)
+            );
             session.st_mut().as_mut_symbol_mgr(scope).add_section(
                 expr.range().start(),
-                Some(SectionIndex::INDEX(prev_section))
+                Some(narrow_section.unwrap_or(SectionIndex::INDEX(prev_section)))
             );
             self.visit_expr(session, expr);
             prev_section = session.st().as_symbol_mgr(scope).get_last_index();
-            SectionIndex::INDEX(prev_section)
+            prev_operand = Some(expr);
+            let section = SectionIndex::INDEX(prev_section);
+            last_operand_section = Some(section.clone());
+            section
         }).collect::<Vec<_>>();
         session.st_mut().as_mut_symbol_mgr(scope).add_section(
             bool_op_expr.range().end() + TextSize::new(1),
             Some(SectionIndex::OR(cond_sections))
         );
+        if matches!(bool_op_expr.op, BoolOp::And) { last_operand_section } else { None }
     }
 
     fn visit_expr(&mut self, session: &mut SessionInfo, expr: &Expr){
@@ -879,6 +894,40 @@ impl PythonArchBuilder {
         (true, false)
     }
 
+    /// Declares what `test` implies on the path where it evaluated `outcome`, in a section of its
+    /// own. Returns it to chain what follows from, or `None` when there is nothing to narrow.
+    fn declare_narrowing_at(&self, session: &mut SessionInfo, scope: SymbolKey, test: &Expr, anchor: TextSize, parent: Option<SectionIndex>, outcome: TestOutcome) -> Option<SectionIndex> {
+        let checks = match_narrowing_checks(test, outcome);
+        if checks.is_empty() {
+            return None;
+        }
+        let section = session.st_mut().as_mut_symbol_mgr(scope).add_section(anchor, parent).index;
+        for check in checks.iter() {
+            let name = oyarn!("{}", check.target_name);
+            session.st_mut().as_mut_symbol_mgr(scope).narrowings_mut()
+                .entry(name).or_default()
+                .entry(section).or_default()
+                .push(Narrowing { check_range: check.target_range, evaluations: vec![] });
+        }
+        Some(SectionIndex::INDEX(section))
+    }
+
+    /// Whether `body` always ends the enclosing *function*. Not exhaustive. `break`/`continue`
+    /// don't count: they only leave the loop, and what they assigned still matters after it.
+    fn body_always_exits(body: &[Stmt]) -> bool {
+        matches!(body.last(), Some(Stmt::Return(_) | Stmt::Raise(_)))
+    }
+
+    /// `visit_expr` for a condition, returning the section a guarded body chains from.
+    fn visit_condition(&mut self, session: &mut SessionInfo, test: &Expr) -> Option<SectionIndex> {
+        if let Expr::BoolOp(bool_op_expr) = test {
+            self.visit_bool_op(session, bool_op_expr)
+        } else {
+            self.visit_expr(session, test);
+            None
+        }
+    }
+
     fn visit_if(&mut self, session: &mut SessionInfo, if_stmt: &StmtIf) {
         //TODO check platform condition (sys.version > 3.12, etc...)
         let scope = *self.sym_stack.last().unwrap();
@@ -889,15 +938,17 @@ impl PythonArchBuilder {
             None // Take preceding section (before if stmt)
         );
         let mut last_test_section = test_section.index;
+        let mut last_test: &Expr = if_stmt.test.as_ref();
 
-        self.visit_expr(session, &if_stmt.test);
+        let body_prev = self.visit_condition(session, if_stmt.test.as_ref());
         let mut body_version_ok = false; //if true, it means we found a condition that is true and contained a version check. Used to avoid else clause
         let mut stmt_sections = if if_stmt.body.is_empty() {
             vec![]
         } else {
+            let narrow_section = self.declare_narrowing_at(session, scope, &if_stmt.test, if_stmt.body[0].range().start(), body_prev.clone(), TestOutcome::Truthy);
             session.st_mut().as_mut_symbol_mgr(scope).add_section( // first body section
                 if_stmt.body[0].range().start(),
-                None // Take preceding section (if test)
+                narrow_section.or(body_prev)
             );
             let check_version = self._check_sys_version_condition(session, if_stmt.test.as_ref());
             if check_version.0 {
@@ -905,7 +956,11 @@ impl PythonArchBuilder {
                     body_version_ok = true;
                 }
                 self.visit_node(session, &if_stmt.body);
-                vec![ SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index())]
+                if Self::body_always_exits(&if_stmt.body) {
+                    vec![]
+                } else {
+                    vec![ SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index())]
+                }
             } else {
                 vec![]
             }
@@ -913,23 +968,33 @@ impl PythonArchBuilder {
 
         let mut else_clause_exists = false;
 
-        let stmt_clauses_iter = if_stmt.elif_else_clauses.iter().filter_map(|elif_else_clause|{
+        for elif_else_clause in if_stmt.elif_else_clauses.iter() {
+            let mut and_chain_last = None;
             match elif_else_clause.test {
                 Some(ref test_clause) => {
+                    let prev_section = SectionIndex::INDEX(last_test_section);
+                    let narrow_section = self.declare_narrowing_at(session, scope, last_test, test_clause.range().start(), Some(prev_section.clone()), TestOutcome::Falsy);
                     last_test_section = session.st_mut().as_mut_symbol_mgr(scope).add_section(
                         test_clause.range().start(),
-                        Some(SectionIndex::INDEX(last_test_section))
+                        Some(narrow_section.unwrap_or(prev_section))
                     ).index;
-                    self.visit_expr(session, test_clause);
+                    and_chain_last = self.visit_condition(session, test_clause);
+                    last_test = test_clause;
                 },
                 None => else_clause_exists = true
             }
             if elif_else_clause.body.is_empty() {
-                return None;
+                continue;
             }
+            let clause_body_prev = and_chain_last.unwrap_or(SectionIndex::INDEX(last_test_section));
+            let body_anchor = elif_else_clause.body[0].range().start();
+            let narrow_section = match &elif_else_clause.test {
+                Some(test_clause) => self.declare_narrowing_at(session, scope, test_clause, body_anchor, Some(clause_body_prev.clone()), TestOutcome::Truthy),
+                None => self.declare_narrowing_at(session, scope, last_test, body_anchor, Some(clause_body_prev.clone()), TestOutcome::Falsy),
+            };
             session.st_mut().as_mut_symbol_mgr(scope).add_section(
                 elif_else_clause.body[0].range().start(),
-                Some(SectionIndex::INDEX(last_test_section))
+                Some(narrow_section.unwrap_or(clause_body_prev))
             );
             if let Some(test_clause) = &elif_else_clause.test {
                 let version_check = self._check_sys_version_condition(session, test_clause);
@@ -943,23 +1008,24 @@ impl PythonArchBuilder {
             else if !body_version_ok { //else clause
                 self.visit_node(session, &elif_else_clause.body);
             }
-            let clause_section = SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index());
-            Some(clause_section)
-        });
+            if !Self::body_always_exits(&elif_else_clause.body) {
+                stmt_sections.push(SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index()));
+            }
+        }
 
-        stmt_sections.extend(stmt_clauses_iter);
-
+        // The merge is added last so it wins position lookups at this shared anchor.
+        let after_if = narrowing_anchor_after(if_stmt.range().end());
         if !else_clause_exists{
-            // If there is no else clause, the there is an implicit else clause
-            // Which bypasses directly to the last test section
-            stmt_sections.push(SectionIndex::INDEX(last_test_section));
+            let prev = SectionIndex::INDEX(last_test_section);
+            let narrow_section = self.declare_narrowing_at(session, scope, last_test, after_if, Some(prev.clone()), TestOutcome::Falsy);
+            stmt_sections.push(narrow_section.unwrap_or(prev));
         }
         if stmt_sections.is_empty(){
             // If there are no valid bodies or tests, point to the section before the if-stmt
             stmt_sections.push(SectionIndex::INDEX(prefix_section));
         }
         session.st_mut().as_mut_symbol_mgr(scope).add_section(
-            if_stmt.range().end() + TextSize::new(1),
+            after_if,
             Some(SectionIndex::OR(stmt_sections))
         );
     }
@@ -1137,9 +1203,10 @@ impl PythonArchBuilder {
         let scope_as_sym_mgr = session.st_mut().as_mut_symbol_mgr(scope);
         let previous_section = SectionIndex::INDEX(scope_as_sym_mgr.get_last_index());
         if let Some(first_body_stmt) = while_stmt.body.first() {
-            scope_as_sym_mgr.add_section(
+            let narrow_section = self.declare_narrowing_at(session, scope, &while_stmt.test, first_body_stmt.range().start(), None, TestOutcome::Truthy);
+            session.st_mut().as_mut_symbol_mgr(scope).add_section(
                 first_body_stmt.range().start(),
-                None
+                narrow_section
             );
         }
         self.visit_expr(session, &while_stmt.test);
@@ -1147,15 +1214,22 @@ impl PythonArchBuilder {
         let scope_as_sym_mgr = session.st_mut().as_mut_symbol_mgr(scope);
         let body_section = SectionIndex::INDEX(scope_as_sym_mgr.get_last_index());
         let mut stmt_sections = vec![body_section];
+
+        // A normal (non-`break`) loop exit means the test was false - narrow it here too, same
+        // as `if`'s negative guard.
+        let false_branch_start = loop_exit_anchor(&while_stmt.orelse, while_stmt.range().end());
+        let narrow_section = self.declare_narrowing_at(session, scope, &while_stmt.test, false_branch_start, Some(previous_section.clone()), TestOutcome::Falsy);
+        let false_branch_section = narrow_section.unwrap_or(previous_section);
+
         if !while_stmt.orelse.is_empty(){
-            scope_as_sym_mgr.add_section(
+            session.st_mut().as_mut_symbol_mgr(scope).add_section(
                 while_stmt.orelse[0].range().start(),
-                Some(previous_section.clone())
+                Some(false_branch_section)
             );
             self.visit_node(session, &while_stmt.orelse);
             stmt_sections.push(SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index()));
         } else {
-            stmt_sections.push(previous_section.clone());
+            stmt_sections.push(false_branch_section);
         }
 
         session.st_mut().as_mut_symbol_mgr(scope).add_section(

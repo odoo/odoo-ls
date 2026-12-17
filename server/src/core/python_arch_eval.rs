@@ -3,7 +3,7 @@ use crate::core::evaluation_utils::DeepFieldEvalWalker;
 use std::vec;
 
 use ruff_text_size::{Ranged, TextRange, TextSize};
-use ruff_python_ast::{Alias, AnyRootNodeRef, ExceptHandler, Expr, ExprAttribute, ExprNamed, FStringPartRef, Identifier, Stmt, StmtAnnAssign, StmtAssign, StmtClassDef, StmtExpr, StmtFor, StmtFunctionDef, StmtIf, StmtReturn, StmtTry, StmtWhile, StmtWith};
+use ruff_python_ast::{Alias, AnyRootNodeRef, BoolOp, ExceptHandler, Expr, ExprAttribute, ExprNamed, FStringPartRef, Identifier, Stmt, StmtAnnAssign, StmtAssign, StmtClassDef, StmtExpr, StmtFor, StmtFunctionDef, StmtIf, StmtReturn, StmtTry, StmtWhile, StmtWith};
 use tracing::{debug, trace, warn};
 
 use crate::core::diagnostics::{Diag, DiagnosticCode, create_diag};
@@ -11,6 +11,7 @@ use crate::core::entry_point::{EntryPointKey, EntryPointType};
 use crate::core::symbols::symbol_table_impl::{MemberCache, MemberFlag};
 use crate::core::symbols::{ModuleSymbol, SymbolMgr};
 use crate::core::symbols::storage::SymbolTable;
+use crate::core::symbols::storage::class_symbol::ClassSymbol;
 use crate::core::symbols::symbol_keys::{BuildableSymbolKey, ClassKey, FunctionKey, ModuleKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey, VariableKey};
 use crate::{constants::*, oyarn};
 use crate::core::import_resolver::resolve_import_stmt;
@@ -19,6 +20,7 @@ use crate::core::evaluation::{Evaluation};
 use crate::core::evaluation_context::{Context, ContextKey, ContextValue};
 use crate::core::python_utils;
 use crate::utils::HashSet;
+use crate::core::type_narrowing::{loop_exit_anchor, match_narrowing_checks, narrowing_anchor_after, IsinstanceCheck, TestOutcome};
 use crate::features::ast_utils::AstUtils;
 use crate::threads::SessionInfo;
 
@@ -203,6 +205,7 @@ impl PythonArchEval {
             },
             Stmt::Assert(assert_stmt) => {
                 self.visit_expr(session, &assert_stmt.test);
+                self.resolve_narrowing_at(session, &assert_stmt.test, narrowing_anchor_after(assert_stmt.range().end()), TestOutcome::Truthy);
             }
             Stmt::AugAssign(aug_assign_stmt) => {
                 self.visit_expr(session, &aug_assign_stmt.target);
@@ -233,8 +236,17 @@ impl PythonArchEval {
                 self.visit_named_expr(session, named_expr);
             },
             Expr::BoolOp(bool_op_expr) => {
+                let prev_outcome = match bool_op_expr.op {
+                    BoolOp::And => TestOutcome::Truthy,
+                    BoolOp::Or => TestOutcome::Falsy,
+                };
+                let mut prev_operand: Option<&Expr> = None;
                 for expr in bool_op_expr.values.iter() {
+                    if let Some(prev) = prev_operand {
+                        self.resolve_narrowing_at(session, prev, expr.range().start(), prev_outcome);
+                    }
                     self.visit_expr(session, expr);
+                    prev_operand = Some(expr);
                 }
             },
             Expr::BinOp(bin_op_expr) => {
@@ -807,11 +819,184 @@ impl PythonArchEval {
 
     fn _visit_if(&mut self, session: &mut SessionInfo, if_stmt: &StmtIf) {
         self.visit_expr(session, &if_stmt.test);
+        if let Some(first_stmt) = if_stmt.body.first() {
+            self.resolve_narrowing_at(session, &if_stmt.test, first_stmt.range().start(), TestOutcome::Truthy);
+        }
         self.visit_sub_stmts(session, &if_stmt.body);
-        if_stmt.elif_else_clauses.iter().for_each(|elif_clause| {
-            if let Some(test_clause) = elif_clause.test.as_ref() { self.visit_expr(session, test_clause) }
-            self.visit_sub_stmts(session, &elif_clause.body)
-        });
+        let mut last_test: &Expr = if_stmt.test.as_ref();
+        let mut else_clause_exists = false;
+        for elif_clause in if_stmt.elif_else_clauses.iter() {
+            if let Some(test_clause) = elif_clause.test.as_ref() {
+                self.resolve_narrowing_at(session, last_test, test_clause.range().start(), TestOutcome::Falsy);
+                self.visit_expr(session, test_clause);
+                if let Some(first_stmt) = elif_clause.body.first() {
+                    self.resolve_narrowing_at(session, test_clause, first_stmt.range().start(), TestOutcome::Truthy);
+                }
+                last_test = test_clause;
+            } else {
+                else_clause_exists = true;
+                if let Some(first_stmt) = elif_clause.body.first() {
+                    self.resolve_narrowing_at(session, last_test, first_stmt.range().start(), TestOutcome::Falsy);
+                }
+            }
+            self.visit_sub_stmts(session, &elif_clause.body);
+        }
+        if !else_clause_exists {
+            self.resolve_narrowing_at(session, last_test, narrowing_anchor_after(if_stmt.range().end()), TestOutcome::Falsy);
+        }
+    }
+
+    /// Fills in the narrowed types of the entry `declare_narrowing_at` recorded for `check`.
+    fn resolve_narrowing_for_check(&mut self, session: &mut SessionInfo, check: &IsinstanceCheck, body_start: TextSize) {
+        let scope = *self.sym_stack.last().unwrap();
+        let Some(section) = Self::find_narrowing_section(session, scope, check, body_start) else { return };
+        let per_call: Vec<Vec<ClassKey>> = check.accepted.iter()
+            .filter_map(|accepted| self.resolve_checked_classes(session, scope, accepted, body_start))
+            .collect();
+        let checked_classes = Self::classes_admitted_by_every_call(session, &per_call);
+        let checked_classes = Self::refine_current_type(session, scope, check, &checked_classes);
+        if checked_classes.is_empty() {
+            return;
+        }
+        let evaluations: Vec<Evaluation> = checked_classes.iter()
+            .map(|&class_key| Evaluation::eval_from_symbol(session.st(), SymbolKey::Class(class_key), Some(true)))
+            .collect();
+        if let Some(narrowing) = session.st_mut().as_mut_symbol_mgr(scope).narrowings_mut()
+            .get_mut(check.target_name)
+            .and_then(|per_section| per_section.get_mut(&section))
+            .and_then(|narrowings| narrowings.iter_mut().find(|narrowing| narrowing.check_range == check.target_range)) {
+            narrowing.evaluations = evaluations;
+        }
+    }
+
+    /// The classes one `isinstance` call accepts, or `None` when any of them is unknown.
+    fn resolve_checked_classes(&mut self, session: &mut SessionInfo, scope: SymbolKey, accepted: &[&Expr], body_start: TextSize) -> Option<Vec<ClassKey>> {
+        let mut classes = vec![];
+        for type_expr in accepted {
+            let mut deps = vec![vec![], vec![]];
+            if !self.file_mode {
+                deps.push(vec![]);
+            }
+            let (type_evals, diags) = Evaluation::eval_from_ast(session, type_expr, scope, &body_start, false, &mut deps);
+            session.st_mut().insert_dependencies(self.file, &deps, self.current_step);
+            self.diagnostics.extend(diags);
+            let resolved_so_far = classes.len();
+            for type_eval in &type_evals {
+                let eval_symbol = type_eval.symbol.get_symbol(session, None, &mut self.diagnostics, None);
+                for ref_sym in SymbolTable::follow_ref(&eval_symbol, session, None, false, true, None, None) {
+                    // A value of a class, such as `type(x)` or a tuple held by a name, is not a class to check against.
+                    if ref_sym.has_weak() && ref_sym.get_weak().instance == Some(true) {
+                        continue;
+                    }
+                    if let Some(SymbolKey::Class(class_key)) = ref_sym.upgrade_weak(session.st()) {
+                        classes.push(class_key);
+                    }
+                }
+            }
+            if classes.len() == resolved_so_far {
+                return None;
+            }
+        }
+        Some(classes)
+    }
+
+    /// The classes a value can still have once every call of an `and` chain has accepted it.
+    fn classes_admitted_by_every_call(session: &mut SessionInfo, per_call: &[Vec<ClassKey>]) -> Vec<ClassKey> {
+        let mut surviving: Vec<ClassKey> = vec![];
+        for candidate in per_call.iter().flatten().copied() {
+            if surviving.contains(&candidate) {
+                continue;
+            }
+            if per_call.iter().all(|call| call.iter().any(|&accepted|
+                accepted == candidate || ClassSymbol::inherits(session, candidate, accepted, &mut None)
+            )) {
+                surviving.push(candidate);
+            }
+        }
+        surviving
+    }
+
+    /// What the check leaves of the type the name already has, or nothing when it adds nothing.
+    fn refine_current_type(session: &mut SessionInfo, scope: SymbolKey, check: &IsinstanceCheck, checked_classes: &[ClassKey]) -> Vec<ClassKey> {
+        if checked_classes.is_empty() {
+            return vec![];
+        }
+        let current = Self::classes_in_force_at(session, scope, check);
+        if current.is_empty() {
+            return checked_classes.to_vec();
+        }
+        let mut refined: Vec<ClassKey> = vec![];
+        for &known in current.iter() {
+            if checked_classes.iter().any(|&checked| Self::admits(session, known, checked)) {
+                refined.push(known);
+            }
+        }
+        for &checked in checked_classes.iter() {
+            if refined.contains(&checked) {
+                continue;
+            }
+            let narrower_than_known = current.iter().any(|&known| Self::admits(session, checked, known));
+            // Kept unless something already known is at least as narrow, which `refined` holds instead.
+            let nothing_known_is_narrower = current.iter().all(|&known| !Self::admits(session, known, checked));
+            if narrower_than_known || nothing_known_is_narrower {
+                refined.push(checked);
+            }
+        }
+        match refined.len() == current.len() && current.iter().all(|known| refined.contains(known)) {
+            true => vec![],
+            false => refined,
+        }
+    }
+
+    fn admits(session: &mut SessionInfo, narrow: ClassKey, wide: ClassKey) -> bool {
+        narrow == wide || ClassSymbol::inherits(session, narrow, wide, &mut None)
+    }
+
+    /// The classes the name can have where the check sits: the narrowing in force, and its declarations
+    /// whenever that narrowing does not cover every path to it.
+    fn classes_in_force_at(session: &mut SessionInfo, scope: SymbolKey, check: &IsinstanceCheck) -> Vec<ClassKey> {
+        let position = check.target_range.start().to_u32();
+        let narrowed = session.st().get_narrowing_for(scope, check.target_name, position);
+        let covers_every_path = narrowed.as_ref().is_some_and(|narrowed| narrowed.covers_every_path);
+        let mut classes: Vec<ClassKey> = vec![];
+        for eval in narrowed.map(|narrowed| narrowed.evaluations).unwrap_or_default() {
+            Self::push_followed_classes(session, eval, &mut classes);
+        }
+        if !covers_every_path {
+            for &declared_sym in SymbolTable::infer_name(session.sync_odoo, scope, check.target_name, Some(position)).symbols.iter() {
+                let eval = Evaluation::eval_from_symbol(session.st(), declared_sym, None);
+                Self::push_followed_classes(session, eval, &mut classes);
+            }
+        }
+        classes
+    }
+
+    fn push_followed_classes(session: &mut SessionInfo, eval: Evaluation, into: &mut Vec<ClassKey>) {
+        let eval_symbol = eval.symbol.get_symbol(session, None, &mut vec![], None);
+        for ref_sym in SymbolTable::follow_ref(&eval_symbol, session, None, false, false, None, None) {
+            if let Some(SymbolKey::Class(class_key)) = ref_sym.upgrade_weak(session.st())
+                && !into.contains(&class_key) {
+                into.push(class_key);
+            }
+        }
+    }
+
+    /// The section `declare_narrowing_at` attached this check to.
+    fn find_narrowing_section(session: &SessionInfo, scope: SymbolKey, check: &IsinstanceCheck, anchor: TextSize) -> Option<u32> {
+        let symbol_mgr = session.st().as_symbol_mgr(scope);
+        symbol_mgr.narrowings().get(check.target_name)?.iter()
+            .find(|(section, narrowings)| {
+                symbol_mgr.get_sections().get(**section as usize).is_some_and(|range| range.start == anchor.to_u32())
+                    && narrowings.iter().any(|narrowing| narrowing.check_range == check.target_range)
+            })
+            .map(|(section, _)| *section)
+    }
+
+    /// Counterpart of `declare_narrowing_at`: resolves what it declared at `anchor`.
+    fn resolve_narrowing_at(&mut self, session: &mut SessionInfo, test: &Expr, anchor: TextSize, outcome: TestOutcome) {
+        for check in match_narrowing_checks(test, outcome) {
+            self.resolve_narrowing_for_check(session, &check, anchor);
+        }
     }
 
     fn _visit_for(&mut self, session: &mut SessionInfo, for_stmt: &StmtFor) {
@@ -1020,7 +1205,11 @@ impl PythonArchEval {
 
     fn visit_while(&mut self, session: &mut SessionInfo, while_stmt: &StmtWhile) {
         self.visit_expr(session, &while_stmt.test);
+        if let Some(first_stmt) = while_stmt.body.first() {
+            self.resolve_narrowing_at(session, &while_stmt.test, first_stmt.range().start(), TestOutcome::Truthy);
+        }
         self.visit_sub_stmts(session, &while_stmt.body);
+        self.resolve_narrowing_at(session, &while_stmt.test, loop_exit_anchor(&while_stmt.orelse, while_stmt.range().end()), TestOutcome::Falsy);
         self.visit_sub_stmts(session, &while_stmt.orelse);
     }
 
