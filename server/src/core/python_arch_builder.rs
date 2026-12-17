@@ -1,5 +1,5 @@
 use ruff_python_ast::{
-    Alias, AnyRootNodeRef, BoolOp, CmpOp, Expr, ExprBoolOp, ExprNamed, ExprTuple, FStringPartRef, Identifier, Parameters,
+    Alias, AnyRootNodeRef, BoolOp, CmpOp, Expr, ExprBoolOp, ExprIf, ExprNamed, ExprTuple, FStringPartRef, Identifier, Parameters,
     Pattern, Stmt, StmtAnnAssign, StmtAssign, StmtClassDef, StmtFor, StmtFunctionDef, StmtIf,
     StmtMatch, StmtTry, StmtWhile, StmtWith,
 };
@@ -404,6 +404,30 @@ impl PythonArchBuilder {
         if matches!(bool_op_expr.op, BoolOp::And) { last_operand_section } else { None }
     }
 
+    /// `A if C else B` reads A, C, B but evaluates C first, so the test chains from before it.
+    fn visit_ternary(&mut self, session: &mut SessionInfo, if_expr: &ExprIf) {
+        let scope = *self.sym_stack.last().unwrap();
+        let prefix_section = SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index());
+
+        let narrow_body = self.declare_narrowing_at(session, scope, &if_expr.test, if_expr.body.range().start(), Some(prefix_section.clone()), TestOutcome::Truthy);
+        session.st_mut().as_mut_symbol_mgr(scope).add_section(if_expr.body.range().start(), narrow_body);
+        self.visit_expr(session, &if_expr.body);
+        let body_section = SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index());
+
+        session.st_mut().as_mut_symbol_mgr(scope).add_section(if_expr.test.range().start(), Some(prefix_section));
+        self.visit_expr(session, &if_expr.test);
+
+        let narrow_orelse = self.declare_narrowing_at(session, scope, &if_expr.test, if_expr.orelse.range().start(), None, TestOutcome::Falsy);
+        session.st_mut().as_mut_symbol_mgr(scope).add_section(if_expr.orelse.range().start(), narrow_orelse);
+        self.visit_expr(session, &if_expr.orelse);
+        let orelse_section = SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index());
+
+        session.st_mut().as_mut_symbol_mgr(scope).add_section(
+            if_expr.range().end() + TextSize::new(1),
+            Some(SectionIndex::OR(vec![body_section, orelse_section]))
+        );
+    }
+
     fn visit_expr(&mut self, session: &mut SessionInfo, expr: &Expr){
         match expr {
             Expr::Named(named_expr) =>{
@@ -419,9 +443,8 @@ impl PythonArchBuilder {
             Expr::UnaryOp(unary_op_expr) => {
                 self.visit_expr(session, &unary_op_expr.operand);
             },
-            Expr::If(_todo_if_expr) => {
-                // TODO:
-                // This needs complex handling of sections
+            Expr::If(if_expr) => {
+                self.visit_ternary(session, if_expr);
             },
             Expr::Dict(dict_expr) => {
                 dict_expr.iter().for_each(

@@ -617,6 +617,11 @@ impl Evaluation {
     }
 
     pub fn eval_from_ast(session: &mut SessionInfo, ast: &Expr, parent: impl Into<SymbolKey>, max_infer: &TextSize, for_annotation: bool, required_dependencies: &mut Vec<Vec<SourceFileKey>>) -> (Vec<Evaluation>, Vec<Diag>) {
+        Evaluation::eval_from_ast_at(session, ast, parent, max_infer, None, for_annotation, required_dependencies)
+    }
+
+    /// Evaluates `ast` like `eval_from_ast`, but reads narrowings as of `narrow_at`.
+    pub fn eval_from_ast_at(session: &mut SessionInfo, ast: &Expr, parent: impl Into<SymbolKey>, max_infer: &TextSize, narrow_at: Option<TextSize>, for_annotation: bool, required_dependencies: &mut Vec<Vec<SourceFileKey>>) -> (Vec<Evaluation>, Vec<Diag>) {
         let parent = parent.into();
         let from_module;
         if let Some(module) = session.sync_odoo.symbol_table.find_module(parent) {
@@ -628,7 +633,7 @@ impl Evaluation {
             (ContextKey::Module, from_module),
             (ContextKey::Range, ContextValue::RANGE(ast.range()))
         ]);
-        let analyze_result = Evaluation::analyze_ast(session, &ExprOrIdent::Expr(ast), parent, max_infer, &mut context, for_annotation, required_dependencies);
+        let analyze_result = Evaluation::analyze_ast(session, &ExprOrIdent::Expr(ast), parent, max_infer, narrow_at, &mut context, for_annotation, required_dependencies);
         (analyze_result.evaluations, analyze_result.diagnostics)
     }
 
@@ -681,7 +686,7 @@ impl Evaluation {
         context: {}
         diagnostics: vec![]
      */
-    pub fn analyze_ast(session: &mut SessionInfo, ast: &ExprOrIdent, parent: SymbolKey, max_infer: &TextSize, context: &mut Context, for_annotation: bool, required_dependencies: &mut Vec<Vec<SourceFileKey>>) -> AnalyzeAstResult {
+    pub fn analyze_ast(session: &mut SessionInfo, ast: &ExprOrIdent, parent: SymbolKey, max_infer: &TextSize, narrow_at: Option<TextSize>, context: &mut Context, for_annotation: bool, required_dependencies: &mut Vec<Vec<SourceFileKey>>) -> AnalyzeAstResult {
         let mut evals = vec![];
         let mut declarations = vec![];
         let mut diagnostics = vec![];
@@ -1154,7 +1159,7 @@ impl Evaluation {
                 let (inferred_syms, name, read_at) = match ast {
                     ExprOrIdent::Expr(Expr::Name(expr))  =>  {
                         let name = expr.id.to_string();
-                        (SymbolTable::infer_name(odoo, parent, &name, Some(max_infer.to_u32())), name, max_infer.to_u32())
+                        (SymbolTable::infer_name(odoo, parent, &name, Some(max_infer.to_u32())), name, narrow_at.unwrap_or(*max_infer).to_u32())
                     },
                     ExprOrIdent::Expr(Expr::Named(expr))  => {
                         match *expr.target {
@@ -1340,9 +1345,9 @@ impl Evaluation {
             ExprOrIdent::Expr(Expr::If(if_expr)) => {
                 let (_, diags) = Evaluation::eval_from_ast(session, &if_expr.test, parent, max_infer, false, required_dependencies);
                 diagnostics.extend(diags);
-                let (body_evals, diags) = Evaluation::eval_from_ast(session, &if_expr.body, parent, max_infer, false, required_dependencies);
+                let (body_evals, diags) = Evaluation::eval_from_ast_at(session, &if_expr.body, parent, max_infer, Some(if_expr.body.range().end()), false, required_dependencies);
                 diagnostics.extend(diags);
-                let (orelse_evals, diags) = Evaluation::eval_from_ast(session, &if_expr.orelse, parent, max_infer, false, required_dependencies);
+                let (orelse_evals, diags) = Evaluation::eval_from_ast_at(session, &if_expr.orelse, parent, max_infer, Some(if_expr.orelse.range().end()), false, required_dependencies);
                 diagnostics.extend(diags);
                 evals.extend(body_evals.into_iter().chain(orelse_evals));
             },

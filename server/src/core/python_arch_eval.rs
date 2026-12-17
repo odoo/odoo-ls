@@ -256,9 +256,13 @@ impl PythonArchEval {
             Expr::UnaryOp(unary_op_expr) => {
                 self.visit_expr(session, &unary_op_expr.operand);
             },
-            Expr::If(_todo_if_expr) => {
-                // TODO:
-                // This needs complex handling of sections
+            Expr::If(if_expr) => {
+                // Must match `visit_ternary`'s order in ARCH, or the anchors stop lining up.
+                self.resolve_narrowing_at(session, &if_expr.test, if_expr.body.range().start(), TestOutcome::Truthy);
+                self.visit_expr(session, &if_expr.body);
+                self.visit_expr(session, &if_expr.test);
+                self.resolve_narrowing_at(session, &if_expr.test, if_expr.orelse.range().start(), TestOutcome::Falsy);
+                self.visit_expr(session, &if_expr.orelse);
             },
             Expr::Dict(dict_expr) => {
                 dict_expr.iter().for_each(
