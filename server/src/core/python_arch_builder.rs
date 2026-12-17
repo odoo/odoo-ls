@@ -37,6 +37,13 @@ use super::symbols::function_symbol::{Argument, ArgumentType};
 use super::symbols::ModuleSymbol;
 use super::symbols::symbol_mgr::{Narrowing, SectionIndex};
 
+/// Where a loop body leaves from other than running off its end.
+#[derive(Debug, Default)]
+struct LoopExits {
+    breaks: Vec<SectionIndex>,
+    continues: Vec<SectionIndex>,
+}
+
 #[derive(Debug)]
 pub struct PythonArchBuilder {
     entry_point: EntryPointKey,
@@ -47,6 +54,8 @@ pub struct PythonArchBuilder {
     __all_symbols_to_add: Vec<(String, TextRange)>,
     diagnostics: Vec<Diag>,
     file_info: FileInfoKey,
+    /// Per enclosing loop: its scope and where its body exits from.
+    loop_exits: Vec<(SymbolKey, LoopExits)>,
 }
 
 impl PythonArchBuilder {
@@ -64,6 +73,7 @@ impl PythonArchBuilder {
             diagnostics: vec![],
             // It always gets set during the load_arch call
             file_info: FileInfoKey::null(),
+            loop_exits: vec![],
         })
     }
 
@@ -344,8 +354,18 @@ impl PythonArchBuilder {
                 },
                 Stmt::Global(_stmt_global) => {},
                 Stmt::Nonlocal(_stmt_nonlocal) => {},
-                Stmt::Break(_) => {},
-                Stmt::Continue(_) => {},
+                Stmt::Break(_) => {
+                    let scope = *self.sym_stack.last().unwrap();
+                    if let Some(section) = self.loop_exit_section(session, scope) {
+                        self.loop_exits.last_mut().unwrap().1.breaks.push(section);
+                    }
+                },
+                Stmt::Continue(_) => {
+                    let scope = *self.sym_stack.last().unwrap();
+                    if let Some(section) = self.loop_exit_section(session, scope) {
+                        self.loop_exits.last_mut().unwrap().1.continues.push(section);
+                    }
+                },
                 Stmt::Pass(_) => {},
                 Stmt::IpyEscapeCommand(_) => {},
             }
@@ -912,10 +932,29 @@ impl PythonArchBuilder {
         Some(SectionIndex::INDEX(section))
     }
 
-    /// Whether `body` always ends the enclosing *function*. Not exhaustive. `break`/`continue`
-    /// don't count: they only leave the loop, and what they assigned still matters after it.
-    fn body_always_exits(body: &[Stmt]) -> bool {
-        matches!(body.last(), Some(Stmt::Return(_) | Stmt::Raise(_)))
+    /// Collects where `body` leaves from other than running off its end.
+    fn visit_loop_body(&mut self, session: &mut SessionInfo, body: &[Stmt]) -> LoopExits {
+        self.loop_exits.push((*self.sym_stack.last().unwrap(), LoopExits::default()));
+        self.visit_node(session, body);
+        self.loop_exits.pop().unwrap().1
+    }
+
+    /// The section a `break` or `continue` leaves from, or `None` outside this scope's loop.
+    fn loop_exit_section(&self, session: &SessionInfo, scope: SymbolKey) -> Option<SectionIndex> {
+        let (loop_scope, _) = self.loop_exits.last()?;
+        (*loop_scope == scope)
+            .then(|| SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index()))
+    }
+
+    /// Whether `body` never falls through to the statement after it. Not exhaustive.
+    fn body_never_falls_through(&self, body: &[Stmt]) -> bool {
+        body.iter().any(|stmt| match stmt {
+            Stmt::Return(_) | Stmt::Raise(_) => true,
+            Stmt::Break(_) | Stmt::Continue(_) => {
+                self.loop_exits.last().is_some_and(|(loop_scope, _)| *loop_scope == *self.sym_stack.last().unwrap())
+            },
+            _ => false,
+        })
     }
 
     /// `visit_expr` for a condition, returning the section a guarded body chains from.
@@ -956,7 +995,7 @@ impl PythonArchBuilder {
                     body_version_ok = true;
                 }
                 self.visit_node(session, &if_stmt.body);
-                if Self::body_always_exits(&if_stmt.body) {
+                if self.body_never_falls_through(&if_stmt.body) {
                     vec![]
                 } else {
                     vec![ SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index())]
@@ -1008,7 +1047,7 @@ impl PythonArchBuilder {
             else if !body_version_ok { //else clause
                 self.visit_node(session, &elif_else_clause.body);
             }
-            if !Self::body_always_exits(&elif_else_clause.body) {
+            if !self.body_never_falls_through(&elif_else_clause.body) {
                 stmt_sections.push(SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index()));
             }
         }
@@ -1031,7 +1070,6 @@ impl PythonArchBuilder {
     }
 
     fn visit_for(&mut self, session: &mut SessionInfo, for_stmt: &StmtFor) {
-        // TODO: Handle breaks for sections
         let scope = *self.sym_stack.last().unwrap();
         let unpacked = python_utils::unpack_assign(&[*for_stmt.target.clone()], None, None);
         for assign in unpacked {
@@ -1055,18 +1093,21 @@ impl PythonArchBuilder {
             );
         }
 
-        self.visit_node(session, &for_stmt.body);
-        let mut stmt_sections = vec![SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index())];
+        let exits = self.visit_loop_body(session, &for_stmt.body);
+        let body_section = SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index());
+        let mut stmt_sections = exits.breaks;
+        let completed = SectionIndex::OR(exits.continues.into_iter()
+            .chain([previous_section.clone(), body_section]).collect());
 
         if !for_stmt.orelse.is_empty(){
             session.st_mut().as_mut_symbol_mgr(scope).add_section(
                 for_stmt.orelse[0].range().start(),
-                Some(previous_section.clone())
+                Some(completed)
             );
             self.visit_node(session, &for_stmt.orelse);
             stmt_sections.push(SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index()));
         } else {
-            stmt_sections.push(previous_section.clone());
+            stmt_sections.push(completed);
         }
 
         session.st_mut().as_mut_symbol_mgr(scope).add_section(
@@ -1080,7 +1121,12 @@ impl PythonArchBuilder {
         // try block is always executed, so it has the same section as the one preceding it.
         // Finally is always executed if it exists, so it belongs to the lower section
         let scope = *self.sym_stack.last().unwrap();
+        let before_body = session.st().as_symbol_mgr(scope).get_last_index();
         self.visit_node(session, &try_stmt.body);
+        // An exception leaves the body at any statement, so a handler starts from any of its sections.
+        let raised_anywhere = SectionIndex::OR(
+            (before_body..=session.st().as_symbol_mgr(scope).get_last_index()).map(SectionIndex::INDEX).collect()
+        );
         if !try_stmt.handlers.is_empty(){
             // Branching around except _T, except, and else act similar to if-elif-else
             // The direct link (eq. to empty section) to previous scope is always there
@@ -1097,7 +1143,7 @@ impl PythonArchBuilder {
                         }
                         session.st_mut().as_mut_symbol_mgr(scope).add_section(
                             h.body[0].range().start(),
-                            Some(previous_section.clone())
+                            Some(raised_anywhere.clone())
                         );
                         self.visit_node(session, &h.body);
                         stmt_sections.push(SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index()));
@@ -1117,10 +1163,15 @@ impl PythonArchBuilder {
             }
             // Next section is either the start of the finally block, or right after the try block if finally does not exist
             let next_section_start = try_stmt.finalbody.first().map(|stmt| stmt.range().start()).unwrap_or(try_stmt.range().end() + TextSize::new(1));
+            if !try_stmt.finalbody.is_empty() {
+                stmt_sections.push(raised_anywhere);
+            }
             session.st_mut().as_mut_symbol_mgr(scope).add_section(
                 next_section_start,
                 Some(SectionIndex::OR(stmt_sections))
             );
+        } else if let Some(first) = try_stmt.finalbody.first() {
+            session.st_mut().as_mut_symbol_mgr(scope).add_section(first.range().start(), Some(raised_anywhere));
         }
         self.visit_node(session, &try_stmt.finalbody);
     }
@@ -1179,7 +1230,6 @@ impl PythonArchBuilder {
         let previous_section = SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index());
         let mut stmt_sections = vec![previous_section.clone()];
         for case in match_stmt.cases.iter() {
-            if let Some(test_clause) = case.guard.as_ref() { self.visit_expr(session, test_clause) }
             if matches!(&case.pattern, ruff_python_ast::Pattern::MatchAs(_)){
                 stmt_sections.remove(0); // When we have a wildcard pattern, previous section is shadowed
             }
@@ -1188,6 +1238,7 @@ impl PythonArchBuilder {
                 Some(previous_section.clone())
             );
             traverse_match(&case.pattern, session.st_mut(), scope);
+            if let Some(test_clause) = case.guard.as_ref() { self.visit_expr(session, test_clause) }
             self.visit_node(session, &case.body);
             stmt_sections.push(SectionIndex::INDEX(session.st().as_symbol_mgr(scope).get_last_index()));
         }
@@ -1198,10 +1249,11 @@ impl PythonArchBuilder {
     }
 
     fn visit_while(&mut self, session: &mut SessionInfo, while_stmt: &StmtWhile) {
-        // TODO: Handle breaks for sections
         let scope = *self.sym_stack.last().unwrap();
         let scope_as_sym_mgr = session.st_mut().as_mut_symbol_mgr(scope);
         let previous_section = SectionIndex::INDEX(scope_as_sym_mgr.get_last_index());
+        // get_section_for scans back from a position, so sections must open in source order.
+        self.visit_expr(session, &while_stmt.test);
         if let Some(first_body_stmt) = while_stmt.body.first() {
             let narrow_section = self.declare_narrowing_at(session, scope, &while_stmt.test, first_body_stmt.range().start(), None, TestOutcome::Truthy);
             session.st_mut().as_mut_symbol_mgr(scope).add_section(
@@ -1209,17 +1261,17 @@ impl PythonArchBuilder {
                 narrow_section
             );
         }
-        self.visit_expr(session, &while_stmt.test);
-        self.visit_node(session, &while_stmt.body);
+        let exits = self.visit_loop_body(session, &while_stmt.body);
         let scope_as_sym_mgr = session.st_mut().as_mut_symbol_mgr(scope);
         let body_section = SectionIndex::INDEX(scope_as_sym_mgr.get_last_index());
-        let mut stmt_sections = vec![body_section];
+        let mut stmt_sections = exits.breaks;
 
-        // A normal (non-`break`) loop exit means the test was false - narrow it here too, same
-        // as `if`'s negative guard.
+        let test_failed_from = SectionIndex::OR(exits.continues.into_iter()
+            .chain([previous_section, body_section]).collect());
+        // Declared before the merge on purpose, so it shadows the body's binding of the name.
         let false_branch_start = loop_exit_anchor(&while_stmt.orelse, while_stmt.range().end());
-        let narrow_section = self.declare_narrowing_at(session, scope, &while_stmt.test, false_branch_start, Some(previous_section.clone()), TestOutcome::Falsy);
-        let false_branch_section = narrow_section.unwrap_or(previous_section);
+        let narrow_section = self.declare_narrowing_at(session, scope, &while_stmt.test, false_branch_start, Some(test_failed_from.clone()), TestOutcome::Falsy);
+        let false_branch_section = narrow_section.unwrap_or(test_failed_from);
 
         if !while_stmt.orelse.is_empty(){
             session.st_mut().as_mut_symbol_mgr(scope).add_section(
