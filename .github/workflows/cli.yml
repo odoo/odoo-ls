@@ -1,4 +1,4 @@
-name: Benchmark
+name: CLI
 
 on:
   pull_request:
@@ -6,6 +6,8 @@ on:
   push:
     branches:
       - main
+      - 'release-[0-9]+.[0-9]+'
+      - 'beta-[0-9]+.[0-9]+'
 
 permissions: {}
 
@@ -18,7 +20,7 @@ env:
 
 jobs:
   benchmark:
-    name: cli run
+    name: benchmark
     if: github.event_name == 'push' || !github.event.pull_request.draft
     # the x86 runners on Azure hide the CPU instruction counter, the arm ones expose it
     runs-on: ubuntu-24.04-arm
@@ -65,13 +67,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Restore base binary
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/odools-bench/bin/${{ steps.base.outputs.sha }}-*
-          key: benchmark-bin-${{ runner.arch }}-${{ steps.base.outputs.sha }}
+          key: bin-${{ runner.arch }}-${{ steps.base.outputs.sha }}
 
       - name: Checkout Odoo
         uses: actions/checkout@v6
@@ -104,10 +106,52 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/odools-bench/bin/${{ github.sha }}-*
-          key: benchmark-bin-${{ runner.arch }}-${{ github.sha }}
+          key: bin-${{ runner.arch }}-${{ github.sha }}
+
+  no-crash:
+    name: no crash
+    needs: benchmark
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        odoo: ['16.0', '17.0', '18.0', '19.0', '20.0', master]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Restore HEAD binary
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/odools-bench/bin/${{ github.sha }}-*
+          key: bin-${{ runner.arch }}-${{ github.sha }}
+          fail-on-cache-miss: true
+
+      - name: Checkout Odoo
+        uses: actions/checkout@v6
+        with:
+          repository: odoo/odoo
+          ref: ${{ matrix.odoo }}
+          path: community
+          persist-credentials: false
+
+      - name: Parse
+        working-directory: server
+        run: |
+          "$HOME"/.cache/odools-bench/bin/"$GITHUB_SHA"-*/odoo_ls_server --parse \
+            -c ../community -a ../community/addons --tracked-folders ../community \
+            --log-level warn -o "$RUNNER_TEMP/out.json"
+          test -f "$RUNNER_TEMP/out.json"
 
   comment:
-    name: PR comment
+    name: post benchmark result
     needs: benchmark
     # fork PRs get a read-only token
     if: >-
